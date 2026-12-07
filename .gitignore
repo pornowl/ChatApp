@@ -1,0 +1,21 @@
+# 构建目录（CMakePresets.json 的 binaryDir 指到这里）
+build/
+
+.qtcreator/
+
+# VSCode 个人状态；settings.json 和 extensions.json 已提交，其余忽略
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+
+# Qt Creator 个人配置（含套件/设备信息，换机器就失效）
+*.pro.user
+*.pro.user.*
+CMakeLists.txt.user
+CMakeLists.txt.user.*
+
+# CMake 个人本地预设（每人自己维护，不入库）
+CMakeUserPresets.json
+
+# 编译数据库（由 configure 生成）
+compile_commands.json

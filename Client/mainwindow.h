@@ -1,0 +1,212 @@
+#ifndef MAINWINDOW_H
+#define MAINWINDOW_H
+
+#include <QWidget>
+#include <QListWidgetItem>
+#include <QHash>
+#include <QSet>
+#include <QString>
+#include <QStringList>
+#include <QImage>
+#include <QByteArray>
+
+#include "protocol.h"
+#include "selfinfo.h"
+#include "net/chatclient.h"
+#include "chatitem.h"
+#include "store/localstore.h"
+
+class TextBubble;
+class QToolButton;
+class GroupDetailWidget;
+
+namespace Ui {
+class MainWindow;
+}
+
+class MainWindow : public QWidget
+{
+    Q_OBJECT
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+public:
+    enum class ContactType
+    {
+        Friend = 0,
+        Group  = 1,
+    };
+
+    static constexpr int RoleId   = Qt::UserRole;
+    static constexpr int RoleType = Qt::UserRole + 1;
+    static constexpr int RoleName = Qt::UserRole + 2;
+
+    static constexpr int StateNone = -100;
+    static constexpr qint64 RequestEntryId      = -1;
+    static constexpr qint64 GroupRequestEntryId = -2;
+
+    static constexpr int ChatListWidth  = 220;
+    static constexpr int ContactsWidth  = 280;
+    static constexpr int SendTimeoutMs  = 5000;
+
+    // stackChat 的页：0=未选会话、1=聊天、2=群聊详情
+    static constexpr int ChatPageIndex        = 1;
+    static constexpr int GroupDetailPageIndex = 2;
+
+    static QString conversationKey(ContactType type, qint64 id);
+    QString contactDisplayName(ContactType type, qint64 id) const;
+
+    explicit MainWindow(const SelfInfo &info, ChatClient *client, QWidget *parent = nullptr);
+    ~MainWindow();
+
+    // 服务端推过来的消息都从这里进
+    void onMessageReceived(const Protocol::MessageData &msg);
+
+private slots:
+    void on_btnChat_clicked();
+    void on_btnContacts_clicked();
+    void on_listChats_itemClicked(QListWidgetItem *item);
+    void on_listFriends_itemClicked(QListWidgetItem *item);
+    void on_listChats_customContextMenuRequested(const QPoint &pos);
+    void deleteConversation(const QString &key);
+    void on_btnSend_clicked();
+    void on_btnEmoji_clicked();
+    void on_btnImage_clicked();
+    void on_btnFile_clicked();
+
+    void on_btnAddFriend_clicked();
+    void on_btnAddBack_clicked();
+    void on_btnAddSearch_clicked();
+    void on_btnAddRequest_clicked();
+    void on_btnRequestsBack_clicked();
+    void on_btnAcceptRequest_clicked();
+    void on_btnRejectRequest_clicked();
+
+    void on_btnCreateGroup_clicked();
+    void on_btnJoinGroup_clicked();
+    void on_listGroups_itemClicked(QListWidgetItem *item);
+    void on_btnGroupRequestsBack_clicked();
+    void on_btnAcceptGroupRequest_clicked();
+    void on_btnRejectGroupRequest_clicked();
+
+    void on_btnTabFriends_clicked();
+    void on_btnTabGroups_clicked();
+
+private:
+    // conversations
+    void rebuildConversationsFromStore();
+    QListWidgetItem *ensureConversation(ContactType type, qint64 id, const QString &title);
+    void updateConversationPreview(const QString &key, const QString &text, const QString &time);
+    void setUnread(const QString &key, int count);
+    void updateContactName(ContactType type, qint64 id, const QString &name);
+    void openConversation(ContactType type, qint64 id, const QString &title);
+    void reportMessageState(qint64 msg_id, Protocol::MessageState state);
+
+    // bubbles
+    TextBubble *addBubble(const QString &from, const QString &text, bool is_self,
+                          const QDateTime &time, int state = StateNone,
+                          const QString &avatar = QString(), int kind = 0);
+    void clearBubble();
+
+    // sending
+    void sendMessageBody(const QString &body, int kind);
+    QString previewText(const QString &body, int kind) const;
+    void sendImage(QImage img);
+
+    // emoji panel
+    void buildEmojiPanel();
+
+    // files
+    void startDownload(const QString &file_id, const QString &name);
+
+    // contacts
+    QListWidgetItem *addContact(ContactType type, qint64 id,
+                                const QString &display_name, const QString &subtitle = QString(),
+                                const QString &avatar = QString());
+    void rebuildFriendList(const QList<Protocol::FriendInfo> &friends);
+    void ensureRequestEntry();
+    void updateRequestEntry();
+    void refreshRequestList();
+    void removePendingRequest(qint64 from_id);
+
+    // groups
+    void ensureGroupRequestEntry();
+    void updateGroupRequestEntry();
+    void refreshGroupRequestList();
+    void rebuildGroupColumn(const QList<Protocol::GroupInfo> &groups);
+    void replyGroupRequest(bool accept);
+
+    // group detail（群聊详情页）
+    void openGroupDetail();
+    void closeGroupDetail();
+    void requestGroupDetail(qint64 group_id);
+    void showGroupMemberInfo(qint64 user_id);
+    void onGroupNameSubmitted(const QString &name);
+    void onMyNicknameSubmitted(const QString &nickname);
+    void inviteFriendsToGroup();
+    void updateGroupListText(qint64 group_id);
+
+private:
+    Ui::MainWindow *ui = nullptr;
+    SelfInfo        m_my_info;
+    ChatClient     *m_sc = nullptr;
+    LocalStore      m_store;
+
+    // 聊天页顶栏右上角的“...”和群聊详情页（都是代码里搭的，见构造函数）
+    QToolButton      *m_btn_chat_more = nullptr;
+    GroupDetailWidget *m_group_detail = nullptr;
+
+    // current conversation
+    QString     m_current_conv_key;
+    qint64      m_current_peer_id = 0;
+    ContactType m_current_peer_type = ContactType::Friend;
+    Protocol::MessageType m_current_session_type = Protocol::MessageType::Unknown;
+    bool        m_stick_to_bottom = true;
+
+    // conversations
+    QHash<QString, QListWidgetItem *> m_conversations;
+    QHash<QString, int>               m_unread;
+    QHash<QString, TextBubble *>      m_bubble_by_request;
+    QHash<qint64,  TextBubble *>      m_bubble_by_msg;
+    QSet<QString>                     m_pending_sends;
+
+    // friend requests
+    QHash<qint64, Protocol::FriendRequestPush> m_pending_requests;
+    QSet<qint64> m_known_friend_ids;
+    bool         m_friend_list_loaded = false;
+    QHash<qint64, QString> m_avatar_by_user;
+
+    // groups
+    QHash<qint64, QString> m_group_names;
+    QHash<qint64, qint64>  m_group_owners;        // group_id -> owner user_id
+    QHash<qint64, int>     m_group_member_counts; // group_id -> 成员数
+    QHash<QString, Protocol::GroupRequestPush> m_pending_group_requests;
+
+    // group detail
+    qint64 m_detail_group_id = 0;                 // 0 = 详情页没开
+    QHash<qint64, Protocol::GroupMemberInfo> m_group_members;
+    QHash<qint64, QString> m_my_group_nicknames;  // group_id -> 我在本群的昵称
+    QHash<qint64, Protocol::FriendInfo> m_friends; // 好友快照：邀请好友时选人用
+
+    // 一次邀请多个好友：收齐回执后弹一个汇总
+    int m_invite_expected = 0;
+    int m_invite_ok = 0;
+    int m_invite_added = 0;
+    QStringList m_invite_errors;
+
+    // emoji
+    QWidget *m_emoji_panel = nullptr;
+
+    // file upload / download
+    QByteArray m_upload_bytes;
+    QString    m_upload_name;
+    QString    m_upload_id;
+    int        m_upload_seq = 0;
+    QHash<QString, QByteArray>  m_download_buffers;
+    QHash<QString, QString>     m_download_kinds;
+    QHash<QString, QString>     m_download_names;
+    QHash<QString, TextBubble *> m_image_bubbles;
+};
+
+#endif // MAINWINDOW_H

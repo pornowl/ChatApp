@@ -10,7 +10,6 @@ LoginWindow::LoginWindow(ChatClient *sc, QWidget *parent)
     : QWidget(parent)
     , ui(new Ui::LoginWindow), m_sc(sc)
 {
-    m_sc->connectToServer();
     ui->setupUi(this);
     ui->stackedWidget->setCurrentIndex(0);
     this->setWindowTitle("my chat");
@@ -72,8 +71,15 @@ LoginWindow::LoginWindow(ChatClient *sc, QWidget *parent)
             this, &LoginWindow::on_registerNewAccPushButton_clicked);
 
     connect(m_sc, &ChatClient::messageReceived, this, &LoginWindow::onMessageReceived);
+    connect(m_sc, &ChatClient::connectionError, this, [this](const QString &message)
+    {
+        showLoginMessage(message, true);
+    });
 
     ui->accountLineEdit->setFocus();
+
+    // 所有信号接好后再发起 TLS 连接，避免握手错误时 UI 还没准备好
+    m_sc->connectToServer();
 }
 
 LoginWindow::~LoginWindow()
@@ -256,6 +262,9 @@ void LoginWindow::onMessageReceived(const Protocol::MessageData &msg)
 
         if (res->ok)
         {
+            // 保存 token 供断线重连；密码本身不留在客户端
+            m_sc->setSession(ui->accountLineEdit->text().trimmed(), res->token);
+
             // 只报告“登录成功”，主窗口由 main 里的控制器创建
             SelfInfo self_info;
             self_info.user_id  = res->user_id;

@@ -16,6 +16,7 @@ namespace Field {
 inline constexpr const char* ACCOUNT   = "account";
 inline constexpr const char* EXISTS    = "exists";   // 账号是否已经注册
 inline constexpr const char* PASSWORD  = "password";  // 客户端 SHA-256 后的密码，网络上不传明文
+inline constexpr const char* TOKEN     = "token";     // 登录成功后签发的会话令牌；只存哈希
 inline constexpr const char* NICKNAME  = "nickname";
 inline constexpr const char* RES    = "res";
 inline constexpr const char* ERR    = "err";
@@ -237,13 +238,18 @@ struct RegisterResponse
 
 struct LoginRequest
 {
-    QString account, password;   // password 是客户端 SHA-256 结果，不是明文
+    QString account;
+    QString password;   // password 是客户端 SHA-256 结果，不是明文
+    QString token;      // 有 token 时可省略 password（断线重连）
 
     QJsonObject toJson() const
     {
         QJsonObject obj;
         obj[Field::ACCOUNT] = account;
-        obj[Field::PASSWORD] = password;
+        if (!password.isEmpty())
+            obj[Field::PASSWORD] = password;
+        if (!token.isEmpty())
+            obj[Field::TOKEN] = token;
         return obj;
     }
 
@@ -251,10 +257,18 @@ struct LoginRequest
     {
         if (!obj.contains(Field::ACCOUNT) || !obj[Field::ACCOUNT].isString())
             return std::nullopt;
-        if (!obj.contains(Field::PASSWORD) || !obj[Field::PASSWORD].isString())
+
+        const QString password = obj.contains(Field::PASSWORD) && obj[Field::PASSWORD].isString()
+                                     ? obj[Field::PASSWORD].toString()
+                                     : QString();
+        const QString token = obj.contains(Field::TOKEN) && obj[Field::TOKEN].isString()
+                                  ? obj[Field::TOKEN].toString()
+                                  : QString();
+
+        if (password.isEmpty() && token.isEmpty())
             return std::nullopt;
 
-        return LoginRequest{obj[Field::ACCOUNT].toString(), obj[Field::PASSWORD].toString()};
+        return LoginRequest{obj[Field::ACCOUNT].toString(), password, token};
     }
 };
 
@@ -265,6 +279,7 @@ struct LoginResponse
     qint64 user_id = 0;      // 登录成功后服务端返回的唯一身份
     QString nickname;
     QString avatar;          // 头像文件名，如 "03.png"
+    QString token;           // 会话令牌；客户端断线重连时使用
 
     QJsonObject toJson() const
     {
@@ -274,6 +289,8 @@ struct LoginResponse
         obj[Field::USER_ID] = static_cast<double>(user_id);
         obj[Field::NICKNAME] = nickname;
         obj[Field::AVATAR] = avatar;
+        if (!token.isEmpty())
+            obj[Field::TOKEN] = token;
         return obj;
     }
 
@@ -292,7 +309,10 @@ struct LoginResponse
                                 obj[Field::ERR].toString(),
                                 static_cast<qint64>(obj[Field::USER_ID].toDouble()),
                                 obj[Field::NICKNAME].toString(),
-                                obj[Field::AVATAR].toString()};
+                                obj[Field::AVATAR].toString(),
+                                obj.contains(Field::TOKEN) && obj[Field::TOKEN].isString()
+                                    ? obj[Field::TOKEN].toString()
+                                    : QString()};
     }
 
 };

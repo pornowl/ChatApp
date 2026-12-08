@@ -8,7 +8,7 @@ set(CMAKE_AUTOMOC ON)
 
 # 服务端只要 Core + Network——没有 Gui/Widgets（无界面程序）
 # 以后接数据库时再把 Sql 加进 COMPONENTS
-find_package(Qt6 6.2 REQUIRED COMPONENTS Core Network Sql)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Network Sql)
 
 qt_add_executable(ChatServer
     main.cpp
@@ -21,6 +21,7 @@ qt_add_executable(ChatServer
     logger.h logger.cpp
     ratelimiter.h ratelimiter.cpp
     servermetrics.h servermetrics.cpp
+    tokens.h tokens.cpp
     fileioworker.h fileioworker.cpp
     messagestore.h messagestore.cpp
     ../Common/protocol.h

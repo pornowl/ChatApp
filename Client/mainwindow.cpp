@@ -27,6 +27,8 @@
 #include <QMimeData>
 #include <QGuiApplication>
 #include <QKeyEvent>
+#include <QLabel>
+#include <QResizeEvent>
 #include <QPainter>
 #include <algorithm>
 
@@ -62,6 +64,39 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
     ui->listFriends->setIconSize(QSize(32, 32));
     ui->listGroups->setIconSize(QSize(32, 32));
     ui->listAddResult->setIconSize(QSize(28, 28));
+
+    // 连接状态横幅：断线重连/会话过期时覆盖在窗口顶部
+    m_connection_banner = new QLabel(this);
+    m_connection_banner->setAlignment(Qt::AlignCenter);
+    m_connection_banner->setWordWrap(true);
+    m_connection_banner->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_connection_banner->setStyleSheet(
+        QStringLiteral("background:#fff3cd; color:#7a5b00; font-size:12px; padding:4px;"));
+    m_connection_banner->hide();
+
+    connect(m_sc, &ChatClient::connectionLost, this, [this]()
+    {
+        showConnectionBanner(QStringLiteral("连接已断开，正在重连..."), QStringLiteral("#fff3cd"));
+    });
+    connect(m_sc, &ChatClient::sessionRestored, this, [this]()
+    {
+        showConnectionBanner(QStringLiteral("已恢复连接"), QStringLiteral("#d1e7dd"));
+        // 断线期间好友/群可能变化，重连后重新拉取
+        m_sc->sendMessage(Protocol::MessageType::Friend_list, {});
+        m_sc->sendMessage(Protocol::MessageType::Group_list, {});
+        QTimer::singleShot(2000, this, [this]()
+        {
+            if (m_connection_banner)
+                m_connection_banner->hide();
+        });
+    });
+    connect(m_sc, &ChatClient::sessionExpired, this, [this](const QString &reason)
+    {
+        showConnectionBanner(reason.isEmpty()
+                                 ? QStringLiteral("会话已过期，请重启客户端重新登录")
+                                 : reason,
+                             QStringLiteral("#f8d7da"));
+    });
 
     ui->listChats->setContextMenuPolicy(Qt::CustomContextMenu);
 
@@ -2152,4 +2187,25 @@ void MainWindow::updateGroupListText(qint64 group_id)
         item->setText(count > 0 ? QStringLiteral("%1（%2 人）").arg(name).arg(count) : name);
         break;
     }
+}
+
+
+void MainWindow::showConnectionBanner(const QString &text, const QString &color)
+{
+    if (!m_connection_banner)
+        return;
+
+    m_connection_banner->setStyleSheet(
+        QStringLiteral("background:%1; color:#333; font-size:12px; padding:4px;").arg(color));
+    m_connection_banner->setText(text);
+    m_connection_banner->setGeometry(0, 0, width(), 30);
+    m_connection_banner->show();
+    m_connection_banner->raise();
+}
+
+void MainWindow::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    if (m_connection_banner)
+        m_connection_banner->setGeometry(0, 0, width(), 30);
 }

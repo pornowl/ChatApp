@@ -1,41 +1,64 @@
 #ifndef CHATCLIENT_H
 #define CHATCLIENT_H
 
-#include <QTcpSocket>
+#include <QSslConfiguration>
+#include <QSslSocket>
 #include <QNetworkProxy>
 #include <QTimer>
 #include <QJsonObject>
 #include <QJsonDocument>
 #include <QUuid>
+
 #include "protocol.h"
 
-class ChatClient: public QTcpSocket
+class ChatClient : public QSslSocket
 {
     Q_OBJECT
 
 public:
     explicit ChatClient(QObject *parent = nullptr);
-    ~ChatClient() {}
+    ~ChatClient() override;
 
     void connectToServer();
     void closeConnection();
 
-    // 发送消息；返回本次请求的 request_id（服务端回执会原样带回，用来认领本地那条）
+    // 登录成功后由 LoginWindow 调用；token 用于断线重连
+    void setSession(const QString &account, const QString &token);
+    void clearSession();
+    bool hasSession() const { return m_logged_in && !m_token.isEmpty(); }
+
+    // 发送消息；返回本次请求的 request_id（服务端回执会原样带回）
     QString sendMessage(const Protocol::MessageType type, const QJsonObject &data);
-    // void sendRegisterMsg(const QJsonObject &data);
-    // void sendLoginMsg(const QJsonObject &data);
-    // void sendLogoutMsg(const QJsonObject &data);
-    // void sendSingleChatMsg(const QJsonObject &data);
-    // void sendGroupChatMsg(const QJsonObject &data);
 
 signals:
-    void messageReceived(const Protocol::MessageData &msg); // 通知ui
+    void messageReceived(const Protocol::MessageData &msg);
+    void connectionLost();
+    void sessionRestored();
+    void sessionExpired(const QString &reason);
+    void connectionError(const QString &message);
 
 private:
-    bool m_is_connected;
+    void loadTlsConfiguration();
+    void scheduleReconnect();
+    void sendTokenLogin();
+    void handleLoginMessage(const Protocol::MessageData &msg);
+
+private:
+    bool m_is_connected = false;
     QString m_server_ip;
-    quint16 m_server_port;
+    quint16 m_server_port = 8888;
     QByteArray m_buffer;
+
+    QTimer m_reconnect_timer;
+    QString m_account;
+    QString m_token;
+    bool m_logged_in = false;
+    bool m_reconnecting = false;
+    bool m_manual_close = false;
+    int m_reconnect_attempt = 0;
+
+    bool m_tls_insecure = false;
+    QString m_tls_ca;
 };
 
 #endif // CHATCLIENT_H

@@ -4,12 +4,17 @@
 #include "fileioworker.h"
 #include "logger.h"
 #include "servermetrics.h"
+#include "tokens.h"
 
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <QSslCertificate>
+#include <QSslError>
+#include <QSslKey>
+#include <QSslSocket>
 #include <QThread>
 #include <QTimer>
 
@@ -66,7 +71,7 @@ static bool schemaIsOutdated(const QString &path)
     return outdated;
 }
 
-ChatServer::ChatServer(QObject *parent): QTcpServer(parent)
+ChatServer::ChatServer(QObject *parent): QSslServer(parent)
 {
     initServer();   // 构造时初始化
 
@@ -75,7 +80,10 @@ ChatServer::ChatServer(QObject *parent): QTcpServer(parent)
 
     m_auth_pool.setMaxThreadCount(qMax(2, QThread::idealThreadCount() / 2));
 
-    connect(this, &QTcpServer::newConnection, this, &ChatServer::handleNewClient);
+    // QSslServer 在握手完成后把 socket 放进 pending 队列，并发 pendingConnectionAvailable；
+    // 这里不能等 newConnection，否则 TLS 连接永远不会被接走。
+    connect(this, &QTcpServer::pendingConnectionAvailable, this,
+            [this]() { handleNewClient(); });
 
     // 每 30 秒清扫：空闲连接、过期限流桶；空闲超时较短时相应缩短
     const int sweep_ms = (m_idle_timeout_sec > 0)
@@ -165,6 +173,73 @@ void ChatServer::loadLimits()
                << "per_ip=" << m_max_connections_per_ip
                << "idle=" << m_idle_timeout_sec << "s"
                << "write_buffer=" << m_max_write_buffer;
+}
+
+bool ChatServer::setupTls()
+{
+    if (!QSslSocket::supportsSsl())
+    {
+        LOG_CRITICAL() << "Qt 没有可用的 TLS 后端，请检查 OpenSSL DLL";
+        return false;
+    }
+
+    m_tls_cert_path = qEnvironmentVariable("MYCHAT_TLS_CERT").trimmed();
+    if (m_tls_cert_path.isEmpty())
+        m_tls_cert_path = m_data_dir + QStringLiteral("/certs/server.crt");
+
+    m_tls_key_path = qEnvironmentVariable("MYCHAT_TLS_KEY").trimmed();
+    if (m_tls_key_path.isEmpty())
+        m_tls_key_path = m_data_dir + QStringLiteral("/certs/server.key");
+
+    QFile cert_file(m_tls_cert_path);
+    QFile key_file(m_tls_key_path);
+    if (!cert_file.open(QIODevice::ReadOnly) || !key_file.open(QIODevice::ReadOnly))
+    {
+        LOG_CRITICAL() << "TLS 证书/私钥文件无法读取"
+                       << " cert =" << m_tls_cert_path
+                       << " key =" << m_tls_key_path
+                       << "；请先运行 python tools/gen_dev_cert.py";
+        return false;
+    }
+
+    const QSslCertificate cert(cert_file.readAll(), QSsl::Pem);
+    const QSslKey key(key_file.readAll(), QSsl::Rsa, QSsl::Pem, QSsl::PrivateKey);
+
+    if (cert.isNull() || key.isNull())
+    {
+        LOG_CRITICAL() << "TLS 证书/私钥加载失败"
+                       << " cert =" << m_tls_cert_path
+                       << " key =" << m_tls_key_path
+                       << "；请先运行 python tools/gen_dev_cert.py";
+        return false;
+    }
+
+    m_ssl_config = QSslConfiguration::defaultConfiguration();
+    m_ssl_config.setLocalCertificate(cert);
+    m_ssl_config.setPrivateKey(key);
+    m_ssl_config.setPeerVerifyMode(QSslSocket::VerifyNone); // 客户端身份由 token/密码认证
+    m_ssl_config.setProtocol(QSsl::TlsV1_2OrLater);
+
+    setSslConfiguration(m_ssl_config);
+    setHandshakeTimeout(10000);
+
+    connect(this, &QSslServer::sslErrors, this,
+            [](QSslSocket *, const QList<QSslError> &errors)
+            {
+                for (const QSslError &error : errors)
+                    LOG_WARNING() << "TLS 握手错误:" << error.errorString();
+            });
+
+    connect(this, &QSslServer::errorOccurred, this,
+            [](QSslSocket *socket, QAbstractSocket::SocketError error)
+            {
+                LOG_DEBUG() << "TLS socket 错误:" << error << socket->errorString();
+            });
+
+    m_tls_ready = true;
+    LOG_INFO() << "TLS 已启用，证书:" << m_tls_cert_path
+               << "，协议库:" << QSslSocket::sslLibraryVersionString();
+    return true;
 }
 
 void ChatServer::initServer()
@@ -410,8 +485,21 @@ void ChatServer::initServer()
         }
     }
 
+    QString token_err;
+    if (!TokenStore::ensureSchema(token_err))
+    {
+        LOG_CRITICAL() << "创建 auth_tokens 表失败:" << token_err;
+        return;
+    }
+    TokenStore::cleanupExpired();
+
+    if (!setupTls())
+        return;
+
     // 启动监听
     this->listen(QHostAddress::AnyIPv4, PORT);
+    if (!isListening())
+        LOG_CRITICAL() << "服务器监听失败:" << errorString();
     LOG_INFO() << "服务器开始监听......";
 }
 
@@ -420,6 +508,12 @@ void ChatServer::closeConnection(QTcpSocket *sc)
 {
     if (sc == nullptr)
         return;
+
+    // QSslServer 的 socket 是 server 的子对象；必须显式 deleteLater，
+    // 否则长时间运行会积累已断开的 QSslSocket。
+    if (sc->property("mychat_closing").toBool())
+        return;
+    sc->setProperty("mychat_closing", true);
 
     cleanupFileSessionsForSocket(sc);
 
@@ -446,6 +540,7 @@ void ChatServer::closeConnection(QTcpSocket *sc)
     }
 
     sc->disconnectFromHost();
+    sc->deleteLater();
 }
 
 void ChatServer::handleNewClient()

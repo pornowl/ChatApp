@@ -18,6 +18,8 @@
 
 class TextBubble;
 class QToolButton;
+class QLabel;
+class QResizeEvent;
 class GroupDetailWidget;
 
 namespace Ui {
@@ -30,6 +32,7 @@ class MainWindow : public QWidget
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 public:
     enum class ContactType
@@ -62,6 +65,9 @@ public:
 
     // 服务端推过来的消息都从这里进
     void onMessageReceived(const Protocol::MessageData &msg);
+
+private:
+    void showConnectionBanner(const QString &text, const QString &color);
 
 private slots:
     void on_btnChat_clicked();
@@ -152,6 +158,7 @@ private:
     SelfInfo        m_my_info;
     ChatClient     *m_sc = nullptr;
     LocalStore      m_store;
+    QLabel         *m_connection_banner = nullptr;
 
     // 聊天页顶栏右上角的“...”和群聊详情页（都是代码里搭的，见构造函数）
     QToolButton      *m_btn_chat_more = nullptr;

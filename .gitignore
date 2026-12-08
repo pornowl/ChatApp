@@ -19,3 +19,11 @@ CMakeUserPresets.json
 
 # 编译数据库（由 configure 生成）
 compile_commands.json
+
+# TLS 证书/私钥（用 tools/gen_dev_cert.py 生成，不入库）
+certs/
+*.key
+
+# Python 工具缓存
+__pycache__/
+*.pyc

@@ -31,7 +31,15 @@ int main(int argc, char *argv[])
     int ret = 0;
     {
         ChatServer server;
-        ret = app.exec();
+        if (!server.isReady())
+        {
+            LOG_CRITICAL() << "服务器未就绪，退出";
+            ret = 1;
+        }
+        else
+        {
+            ret = app.exec();
+        }
     }
 
     ServerMetrics::instance().stop();

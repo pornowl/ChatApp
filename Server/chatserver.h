@@ -3,7 +3,8 @@
 
 #include <QString>
 #include <QList>
-#include <QTcpServer>
+#include <QSslConfiguration>
+#include <QSslServer>
 #include <QTcpSocket>
 #include <QHash>
 #include <QSqlDatabase>
@@ -51,13 +52,15 @@ private:
     QByteArray m_buffer;   // 消息缓冲区
 };
 
-class ChatServer: public QTcpServer
+class ChatServer : public QSslServer
 {
     Q_OBJECT
 
 public:
-    ChatServer(QObject *parent = nullptr);
-    ~ChatServer();
+    explicit ChatServer(QObject *parent = nullptr);
+    ~ChatServer() override;
+
+    bool isReady() const { return m_tls_ready && isListening(); }
 
 signals:
     // 主线程 -> 文件工作线程
@@ -79,6 +82,7 @@ private:
     void initServer();
     void setupFileWorker();
     void loadLimits();
+    bool setupTls();
     void closeConnection(QTcpSocket *sc);
     void housekeeping();
 
@@ -91,6 +95,8 @@ private:
     void handleMessage(QTcpSocket *sc, const Protocol::MessageData &msg);   // 消息分发
     void handleRegisterMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleLoginMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
+    void handleTokenLogin(QTcpSocket *sc, const Protocol::LoginRequest &req,
+                          const QString &request_id);
     void handleAccountCheckMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleSingleChatMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleFriendListMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
@@ -197,6 +203,12 @@ private:
 
     QString m_data_dir;      // %APPDATA%\MyChat\ChatServer（文件存在它的 files/ 下）
     QString m_db_path;
+
+    // TLS
+    bool m_tls_ready = false;
+    QSslConfiguration m_ssl_config;
+    QString m_tls_cert_path;
+    QString m_tls_key_path;
 
     // 认证限流 / 队列
     RateLimiter m_rate_limiter;

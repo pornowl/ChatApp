@@ -12,8 +12,8 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
 
-# Network 给 QTcpSocket 用；以后用到数据库(SQL)再往 COMPONENTS 里加
-find_package(Qt6 6.2 COMPONENTS Core Gui Widgets Network Sql REQUIRED)
+# Network 给 QSslSocket（TLS）用；SQL 给本地消息库用
+find_package(Qt6 6.4 COMPONENTS Core Gui Widgets Network Sql REQUIRED)
 
 # 源文件明确列出，不用 GLOB——每次新建文件在这里加一行，
 # CMake 检测到 CMakeLists.txt 变化会自动重新配置，Qt Creator/VSCode 都会刷新

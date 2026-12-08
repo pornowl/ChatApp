@@ -2,6 +2,7 @@
 #include "chatserver.h"
 #include "logger.h"
 #include "servermetrics.h"
+#include "tokens.h"
 
 #include <QDateTime>
 #include <QPasswordDigestor>
@@ -326,6 +327,20 @@ void ChatServer::handleLoginMsg(QTcpSocket *sc, const Protocol::MessageData &msg
 
     const QString account = req->account.trimmed();
 
+    if (!req->token.isEmpty())
+    {
+        handleTokenLogin(sc, *req, request_id);
+        return;
+    }
+
+    if (req->password.isEmpty())
+    {
+        res.ok = false;
+        res.err = "消息格式非法";
+        sendLoginResponse(sc, request_id, res);
+        return;
+    }
+
     QString limit_err;
     if (!allowAuthAttempt(sc, account, true, limit_err))
     {
@@ -418,14 +433,78 @@ void ChatServer::handleLoginMsg(QTcpSocket *sc, const Protocol::MessageData &msg
                 return;
             }
 
+            QString token;
+            QString token_err;
+            if (!TokenStore::issue(user_id, token, token_err))
+            {
+                LOG_WARNING() << "创建登录 token 失败 user_id =" << user_id << token_err;
+                res.ok = false;
+                res.err = "服务端会话创建失败，请重试";
+                sendLoginResponse(sc, request_id, res);
+                return;
+            }
+
             m_rate_limiter.resetAccount(account);
             res.ok = true;
             res.user_id = user_id;
             res.nickname = nickname;
             res.avatar = avatar;
+            res.token = token;
             finishLogin(sc, res, request_id, account);
         }, Qt::QueuedConnection);
     });
+}
+
+void ChatServer::handleTokenLogin(QTcpSocket *sc, const Protocol::LoginRequest &req,
+                                  const QString &request_id)
+{
+    Protocol::LoginResponse res;
+    SqlScope sql_scope(QStringLiteral("auth.token_login"));
+
+    QString limit_err;
+    if (!allowAuthAttempt(sc, req.account.trimmed(), false, limit_err))
+    {
+        res.ok = false;
+        res.err = limit_err;
+        sendLoginResponse(sc, request_id, res);
+        return;
+    }
+
+    qint64 user_id = 0;
+    QString new_token;
+    QString token_err;
+
+    if (!TokenStore::rotate(req.token, user_id, new_token, token_err))
+    {
+        res.ok = false;
+        res.err = token_err.isEmpty() ? QStringLiteral("会话已过期，请重新登录") : token_err;
+        sendLoginResponse(sc, request_id, res);
+        return;
+    }
+
+    QSqlQuery q;
+    q.prepare("SELECT account, nickname, avatar FROM users WHERE user_id = ?;");
+    q.addBindValue(user_id);
+
+    if (!q.exec() || !q.next())
+    {
+        LOG_WARNING() << "token 对应用户不存在 user_id =" << user_id;
+        res.ok = false;
+        res.err = "账号数据不存在，请重新登录";
+        sendLoginResponse(sc, request_id, res);
+        return;
+    }
+
+    const QString account = q.value(0).toString();
+
+    res.ok = true;
+    res.user_id = user_id;
+    res.nickname = q.value(1).toString();
+    res.avatar = q.value(2).toString();
+    res.token = new_token;
+
+    LOG_DEBUG() << "token 登录成功 user_id =" << user_id;
+    finishLogin(sc, res, request_id, account);
 }
 
 void ChatServer::sendLoginResponse(QTcpSocket *sc, const QString &request_id,

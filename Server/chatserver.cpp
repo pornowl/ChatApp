@@ -712,6 +712,24 @@ void ChatServer::housekeeping()
     }
 
     m_rate_limiter.prune(qMax(120, m_auth_window_sec * 2));
+
+    // 重试幂等记录只需覆盖客户端重试窗口；超时清理，避免常驻内存
+    constexpr qint64 kRequestMemoTtlMs = 10 * 60 * 1000;
+    for (auto it = m_single_request_memos.begin(); it != m_single_request_memos.end();)
+    {
+        if (now - it->created_ms > kRequestMemoTtlMs)
+            it = m_single_request_memos.erase(it);
+        else
+            ++it;
+    }
+    for (auto it = m_group_request_memos.begin(); it != m_group_request_memos.end();)
+    {
+        if (now - it->created_ms > kRequestMemoTtlMs)
+            it = m_group_request_memos.erase(it);
+        else
+            ++it;
+    }
+
     ServerMetrics::instance().setActiveConnections(m_clients.size());
 }
 
@@ -762,6 +780,10 @@ void ChatServer::handleMessage(QTcpSocket *sc, const Protocol::MessageData &msg)
         handleFriendRequestListMsg(sc, msg);
         break;
 
+    case Protocol::MessageType::Friend_delete:
+        handleFriendDeleteMsg(sc, msg);
+        break;
+
     case Protocol::MessageType::Group_create:
         handleGroupCreateMsg(sc, msg);
         break;
@@ -804,6 +826,10 @@ void ChatServer::handleMessage(QTcpSocket *sc, const Protocol::MessageData &msg)
 
     case Protocol::MessageType::Group_invite:
         handleGroupInviteMsg(sc, msg);
+        break;
+
+    case Protocol::MessageType::Group_leave:
+        handleGroupLeaveMsg(sc, msg);
         break;
 
     case Protocol::MessageType::File_upload_begin:

@@ -314,14 +314,17 @@ void ChatClient::handleLoginMessage(const Protocol::MessageData &msg)
     }
 }
 
-QString ChatClient::sendMessage(const Protocol::MessageType type, const QJsonObject &data)
+QString ChatClient::sendMessage(const Protocol::MessageType type, const QJsonObject &data,
+                                const QString &request_id)
 {
     if (state() != QAbstractSocket::ConnectedState || !isEncrypted())
         return QString();
 
     Protocol::MessageData msg;
     msg.type = type;
-    msg.request_id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    msg.request_id = request_id.isEmpty()
+                         ? QUuid::createUuid().toString(QUuid::WithoutBraces)
+                         : request_id;
     msg.data = data;
 
     const QByteArray frame = Protocol::pack(msg);

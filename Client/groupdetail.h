@@ -104,6 +104,7 @@ signals:
     void myNicknameSubmitted(const QString &nickname);
     void inviteRequested();
     void memberClicked(qint64 user_id);
+    void leaveRequested();
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -129,6 +130,7 @@ private:
     QListWidget *m_grid = nullptr;
     EditableRow *m_name_row = nullptr;
     EditableRow *m_nick_row = nullptr;
+    QPushButton *m_leave_button = nullptr;
 
     QList<Protocol::GroupMemberInfo> m_members;
     int m_banner_token = 0;

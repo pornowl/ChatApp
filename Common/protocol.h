@@ -97,6 +97,8 @@ enum class MessageType : quint32
     Friend_request_reply,   // 客户端 -> 服务端：同意/拒绝好友申请
     Friend_request_list,        // 客户端 -> 服务端：拉取待处理申请
     Friend_request_list_result, // 服务端 -> 客户端：待处理申请列表
+    Friend_delete,              // 客户端 -> 服务端：删除好友
+    Friend_delete_result,       // 服务端 -> 客户端：删除好友结果
     Operation_result,       // 服务端 -> 客户端：通用操作结果（res/err）
     Group_create,           // 客户端 -> 服务端：建群（只给群名）
     Group_create_result,    // 服务端 -> 客户端：群号
@@ -117,6 +119,8 @@ enum class MessageType : quint32
     Group_rename_result,        // 服务端 -> 客户端：改群名结果（成功后广播给全体成员）
     Group_invite,               // 客户端 -> 服务端：邀请好友进群（群主直接入群，其他人等群主审批）
     Group_invite_result,        // 服务端 -> 客户端：邀请结果
+    Group_leave,                // 客户端 -> 服务端：退出群聊
+    Group_leave_result,         // 服务端 -> 客户端：退群结果
     File_upload_begin,      // 客户端 -> 服务端：开始传文件（名字 + 大小）
     File_upload_begin_result,
     File_upload_chunk,      // 客户端 -> 服务端：一个分片
@@ -155,6 +159,8 @@ inline constexpr MessageTypeEntry kMessageTypes[] = {
     {MessageType::Friend_request_reply, "friend_request_reply"},
     {MessageType::Friend_request_list, "friend_request_list"},
     {MessageType::Friend_request_list_result, "friend_request_list_result"},
+    {MessageType::Friend_delete, "friend_delete"},
+    {MessageType::Friend_delete_result, "friend_delete_result"},
     {MessageType::Operation_result, "operation_result"},
     {MessageType::Group_create, "group_create"},
     {MessageType::Group_create_result, "group_create_result"},
@@ -175,6 +181,8 @@ inline constexpr MessageTypeEntry kMessageTypes[] = {
     {MessageType::Group_rename_result, "group_rename_result"},
     {MessageType::Group_invite, "group_invite"},
     {MessageType::Group_invite_result, "group_invite_result"},
+    {MessageType::Group_leave, "group_leave"},
+    {MessageType::Group_leave_result, "group_leave_result"},
     {MessageType::File_upload_begin, "file_upload_begin"},
     {MessageType::File_upload_begin_result, "file_upload_begin_result"},
     {MessageType::File_upload_chunk, "file_upload_chunk"},
@@ -1391,6 +1399,102 @@ struct GroupInviteResult
         r.message = obj[Field::MESSAGE].toString();
         r.group_id = static_cast<qint64>(obj[Field::GROUP_ID].toDouble());
         r.to_id = static_cast<qint64>(obj[Field::TO_ID].toDouble());
+        return r;
+    }
+};
+
+// 客户端 -> 服务端：删除好友
+struct FriendDeleteRequest
+{
+    qint64 to_id = 0;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::TO_ID] = static_cast<double>(to_id);
+        return obj;
+    }
+
+    static std::optional<FriendDeleteRequest> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::TO_ID) || !obj[Field::TO_ID].isDouble())
+            return std::nullopt;
+        return FriendDeleteRequest{static_cast<qint64>(obj[Field::TO_ID].toDouble())};
+    }
+};
+
+struct FriendDeleteResult
+{
+    bool    ok = false;
+    QString err;
+    qint64  to_id = 0;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::RES] = ok;
+        obj[Field::ERR] = err;
+        obj[Field::TO_ID] = static_cast<double>(to_id);
+        return obj;
+    }
+
+    static std::optional<FriendDeleteResult> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::RES) || !obj[Field::RES].isBool())
+            return std::nullopt;
+
+        FriendDeleteResult r;
+        r.ok = obj[Field::RES].toBool();
+        r.err = obj[Field::ERR].toString();
+        r.to_id = static_cast<qint64>(obj[Field::TO_ID].toDouble());
+        return r;
+    }
+};
+
+// 客户端 -> 服务端：退出群聊
+struct GroupLeaveRequest
+{
+    qint64 group_id = 0;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::GROUP_ID] = static_cast<double>(group_id);
+        return obj;
+    }
+
+    static std::optional<GroupLeaveRequest> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::GROUP_ID) || !obj[Field::GROUP_ID].isDouble())
+            return std::nullopt;
+        return GroupLeaveRequest{static_cast<qint64>(obj[Field::GROUP_ID].toDouble())};
+    }
+};
+
+struct GroupLeaveResult
+{
+    bool    ok = false;
+    QString err;
+    qint64  group_id = 0;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::RES] = ok;
+        obj[Field::ERR] = err;
+        obj[Field::GROUP_ID] = static_cast<double>(group_id);
+        return obj;
+    }
+
+    static std::optional<GroupLeaveResult> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::RES) || !obj[Field::RES].isBool())
+            return std::nullopt;
+
+        GroupLeaveResult r;
+        r.ok = obj[Field::RES].toBool();
+        r.err = obj[Field::ERR].toString();
+        r.group_id = static_cast<qint64>(obj[Field::GROUP_ID].toDouble());
         return r;
     }
 };

@@ -27,8 +27,10 @@ public:
     void clearSession();
     bool hasSession() const { return m_logged_in && !m_token.isEmpty(); }
 
-    // 发送消息；返回本次请求的 request_id（服务端回执会原样带回）
-    QString sendMessage(const Protocol::MessageType type, const QJsonObject &data);
+    // 发送消息；返回本次请求的 request_id。重试时传入同一个 request_id，
+    // 服务端据此做幂等处理，避免重复入库/投递。
+    QString sendMessage(const Protocol::MessageType type, const QJsonObject &data,
+                        const QString &request_id = QString());
 
 signals:
     void messageReceived(const Protocol::MessageData &msg);

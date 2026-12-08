@@ -14,6 +14,8 @@
 #include "selfinfo.h"
 #include "net/chatclient.h"
 #include "chatitem.h"
+#include "groupdetail.h"
+#include "frienddetail.h"
 #include "store/localstore.h"
 
 class TextBubble;
@@ -21,6 +23,7 @@ class QToolButton;
 class QLabel;
 class QResizeEvent;
 class GroupDetailWidget;
+class FriendDetailWidget;
 
 namespace Ui {
 class MainWindow;
@@ -29,6 +32,20 @@ class MainWindow;
 class MainWindow : public QWidget
 {
     Q_OBJECT
+
+public:
+    struct PendingSend
+    {
+        QString request_id;
+        Protocol::MessageType type = Protocol::MessageType::Unknown;
+        QJsonObject data;
+        int peer_type = 0;
+        qint64 peer_id = 0;
+        QString body;
+        qint64 ts = 0;
+        int kind = 0;
+        int attempts = 0;
+    };
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -52,11 +69,13 @@ public:
     static constexpr int ChatListWidth  = 220;
     static constexpr int ContactsWidth  = 280;
     static constexpr int SendTimeoutMs  = 5000;
+    static constexpr int SendMaxAttempts = 3;   // 首次发送 + 2 次重试后停止
     static constexpr int ProfileTimeoutMs = 3000;
 
     // stackChat 的页：0=未选会话、1=聊天、2=群聊详情
     static constexpr int ChatPageIndex        = 1;
     static constexpr int GroupDetailPageIndex = 2;
+    static constexpr int FriendDetailPageIndex = 3;
 
     static QString conversationKey(ContactType type, qint64 id);
     QString contactDisplayName(ContactType type, qint64 id) const;
@@ -119,7 +138,8 @@ private:
 
     // sending
     void sendMessageBody(const QString &body, int kind);
-    void trackPendingSend(const QString &request_id, TextBubble *bubble);
+    void trackPendingSend(const PendingSend &pending, TextBubble *bubble);
+    void scheduleSendRetry(const QString &request_id);
     void requestGroupProfile(qint64 group_id);
     void refreshGroupBubbles(qint64 group_id);
     void refreshFriendBubbles(qint64 uid);
@@ -159,6 +179,13 @@ private:
     void inviteFriendsToGroup();
     void updateGroupListText(qint64 group_id);
 
+    // friend / group detail 入口与删除/退群
+    void openChatDetail();
+    void openFriendDetail();
+    void closeFriendDetail();
+    void onDeleteFriend(qint64 uid);
+    void onLeaveGroup();
+
 private:
     Ui::MainWindow *ui = nullptr;
     SelfInfo        m_my_info;
@@ -169,6 +196,7 @@ private:
     // 聊天页顶栏右上角的“...”和群聊详情页（都是代码里搭的，见构造函数）
     QToolButton      *m_btn_chat_more = nullptr;
     GroupDetailWidget *m_group_detail = nullptr;
+    FriendDetailWidget *m_friend_detail = nullptr;
 
     // current conversation
     QString     m_current_conv_key;
@@ -182,7 +210,7 @@ private:
     QHash<QString, int>               m_unread;
     QHash<QString, TextBubble *>      m_bubble_by_request;
     QHash<qint64,  TextBubble *>      m_bubble_by_msg;
-    QSet<QString>                     m_pending_sends;
+    QHash<QString, PendingSend>       m_pending_sends;
 
     // friend requests
     QHash<qint64, Protocol::FriendRequestPush> m_pending_requests;
@@ -201,6 +229,7 @@ private:
 
     // group detail
     qint64 m_detail_group_id = 0;                 // 0 = 详情页没开
+    qint64 m_detail_friend_id = 0;                // 0 = 好友详情页没开
     QHash<qint64, Protocol::GroupMemberInfo> m_group_members;
     QHash<qint64, QString> m_my_group_nicknames;  // group_id -> 我在本群的昵称
     QHash<qint64, Protocol::FriendInfo> m_friends; // 好友快照：邀请好友时选人用

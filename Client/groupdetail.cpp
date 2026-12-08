@@ -447,6 +447,23 @@ GroupDetailWidget::GroupDetailWidget(QWidget *parent)
     scroll->setWidget(content);
     root->addWidget(scroll, 1);
 
+    // 底部：退出群聊（红色危险操作，二次确认由 MainWindow 负责）
+    auto *bottom = new QWidget(this);
+    bottom->setStyleSheet(QStringLiteral("background:#ffffff; border-top:1px solid #e6e6e6;"));
+    auto *bottom_layout = new QHBoxLayout(bottom);
+    bottom_layout->setContentsMargins(12, 8, 12, 8);
+    m_leave_button = new QPushButton(QStringLiteral("退出群聊"), bottom);
+    m_leave_button->setCursor(Qt::PointingHandCursor);
+    m_leave_button->setFixedHeight(40);
+    m_leave_button->setStyleSheet(QStringLiteral(
+        "QPushButton { border:none; border-radius:6px; background:#fff1f0;"
+        "              color:#d93025; font-size:14px; font-weight:600; }"
+        "QPushButton:hover { background:#ffe3e0; }"
+        "QPushButton:disabled { background:#f5f5f5; color:#bbbbbb; }"));
+    connect(m_leave_button, &QPushButton::clicked, this, &GroupDetailWidget::leaveRequested);
+    bottom_layout->addWidget(m_leave_button);
+    root->addWidget(bottom);
+
     connect(m_name_row, &EditableRow::editRequested, this, &GroupDetailWidget::beginGroupNameEdit);
     connect(m_name_row, &EditableRow::submitted, this, &GroupDetailWidget::groupNameSubmitted);
     connect(m_nick_row, &EditableRow::editRequested, this, &GroupDetailWidget::beginMyNicknameEdit);

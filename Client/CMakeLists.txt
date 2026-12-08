@@ -29,6 +29,7 @@ qt_add_executable(ChatClient
     chatitem.h chatitem.cpp chatitem.ui
     textbubble.h textbubble.cpp textbubble.ui
     groupdetail.h groupdetail.cpp
+    frienddetail.h frienddetail.cpp
     ../Common/passwordhash.h
 
     # ---- 以后逐步添加（按学习路线）----

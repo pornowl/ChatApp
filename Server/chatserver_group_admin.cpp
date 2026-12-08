@@ -674,3 +674,111 @@ void ChatServer::deliverPendingGroupRequests(QTcpSocket *sc, qint64 user_id)
     if (count > 0)
         LOG_DEBUG() << "给 user_id=" << user_id << "补推了" << count << "条群申请";
 }
+
+void ChatServer::handleGroupLeaveMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
+{
+    auto req = Protocol::GroupLeaveRequest::fromJson(msg.data);
+    const ClientInfo &me = m_clients[sc];
+
+    Protocol::GroupLeaveResult res;
+    res.group_id = req ? req->group_id : 0;
+
+    if (!req)
+    {
+        res.err = QStringLiteral("请求格式错误");
+    }
+    else if (me.m_user_id <= 0)
+    {
+        res.err = QStringLiteral("未登录");
+    }
+    else if (!isGroupMember(req->group_id, me.m_user_id))
+    {
+        res.err = QStringLiteral("你不在这个群里");
+    }
+    else
+    {
+        SqlScope sql_scope(QStringLiteral("group.leave"));
+
+        const bool is_owner = (groupOwnerId(req->group_id) == me.m_user_id);
+        bool ok = true;
+
+        if (is_owner)
+        {
+            QSqlQuery next;
+            next.prepare("SELECT user_id FROM group_members "
+                         "WHERE group_id = ? AND user_id <> ? "
+                         "ORDER BY joined_at, user_id LIMIT 1;");
+            next.addBindValue(req->group_id);
+            next.addBindValue(me.m_user_id);
+
+            if (next.exec() && next.next())
+            {
+                const qint64 new_owner = next.value(0).toLongLong();
+                QSqlQuery upd;
+                upd.prepare("UPDATE groups SET owner_id = ? WHERE group_id = ?;");
+                upd.addBindValue(new_owner);
+                upd.addBindValue(req->group_id);
+                ok = upd.exec() && ok;
+            }
+            else
+            {
+                QSqlQuery del;
+                const char *sqls[] = {
+                    "DELETE FROM group_member_nicknames WHERE group_id = ?;",
+                    "DELETE FROM group_messages WHERE group_id = ?;",
+                    "DELETE FROM group_requests WHERE group_id = ?;",
+                    "DELETE FROM group_members WHERE group_id = ?;",
+                    "DELETE FROM groups WHERE group_id = ?;"
+                };
+                for (const char *sql : sqls)
+                {
+                    del.prepare(QString::fromLatin1(sql));
+                    del.addBindValue(req->group_id);
+                    if (!del.exec())
+                        ok = false;
+                }
+
+                res.ok = ok;
+                if (!ok)
+                    res.err = QStringLiteral("退出群聊失败，请稍后重试");
+
+                Protocol::MessageData out;
+                out.type = Protocol::MessageType::Group_leave_result;
+                out.request_id = msg.request_id;
+                out.data = res.toJson();
+                sendMessage(sc, out);
+                return;
+            }
+        }
+
+        QSqlQuery del_member;
+        del_member.prepare("DELETE FROM group_members WHERE group_id = ? AND user_id = ?;");
+        del_member.addBindValue(req->group_id);
+        del_member.addBindValue(me.m_user_id);
+        ok = del_member.exec() && ok;
+
+        QSqlQuery del_nick;
+        del_nick.prepare("DELETE FROM group_member_nicknames WHERE group_id = ? AND user_id = ?;");
+        del_nick.addBindValue(req->group_id);
+        del_nick.addBindValue(me.m_user_id);
+        del_nick.exec();
+
+        if (ok)
+        {
+            bumpGroupProfileVersion(req->group_id);
+            pushGroupMemberList(req->group_id);
+            pushGroupListToMembers(req->group_id);
+            res.ok = true;
+        }
+        else
+        {
+            res.err = QStringLiteral("退出群聊失败，请稍后重试");
+        }
+    }
+
+    Protocol::MessageData out;
+    out.type = Protocol::MessageType::Group_leave_result;
+    out.request_id = msg.request_id;
+    out.data = res.toJson();
+    sendMessage(sc, out);
+}

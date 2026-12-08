@@ -115,6 +115,7 @@ private:
     void handleFriendRequestMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleFriendRequestReplyMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleFriendRequestListMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
+    void handleFriendDeleteMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
 
     // 登录时把待处理的申请补推给用户
     void deliverPendingFriendRequests(QTcpSocket *sc, qint64 user_id);
@@ -130,6 +131,7 @@ private:
     void handleGroupNicknameSetMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleGroupRenameMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleGroupInviteMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
+    void handleGroupLeaveMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
 
     void sendGroupList(QTcpSocket *sc);
     void sendGroupListResult(QTcpSocket *sc, const Protocol::GroupListResponse &list);
@@ -171,6 +173,16 @@ private:
 private:
     QHash<QTcpSocket*, ClientInfo> m_clients;   // 连接 -> 会话信息
     QHash<qint64, QTcpSocket*> m_socket_by_user; // user_id -> 在线连接（O(1) 反查）
+
+    // 客户端重试幂等：同一个发送者 + request_id 只落库一次
+    struct RequestMemo
+    {
+        qint64 msg_id = 0;
+        qint64 ts = 0;
+        qint64 created_ms = 0;
+    };
+    QHash<QString, RequestMemo> m_single_request_memos;
+    QHash<QString, RequestMemo> m_group_request_memos;
 
     // 文件会话（主线程持有）
     struct UploadSession

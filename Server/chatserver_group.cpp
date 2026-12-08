@@ -314,6 +314,22 @@ void ChatServer::handleGroupChatMsg(QTcpSocket *sc, const Protocol::MessageData 
     push.ts            = QDateTime::currentMSecsSinceEpoch();
     push.request_id    = msg.request_id;
 
+    qint64 msg_id = 0;
+    const QString memo_key = msg.request_id.isEmpty()
+                                 ? QString()
+                                 : QStringLiteral("%1|%2").arg(me.m_user_id).arg(msg.request_id);
+
+    // 超时重试复用 request_id：不重复落库，只复用原消息再推送一次
+    if (!memo_key.isEmpty())
+    {
+        const auto memo = m_group_request_memos.constFind(memo_key);
+        if (memo != m_group_request_memos.constEnd())
+        {
+            msg_id = memo->msg_id;
+            push.ts = memo->ts;
+        }
+    }
+
     // 先找出在线成员（反查表 O(1)），离线成员的游标不动
     QList<qint64> online_ids;
     QList<QTcpSocket *> recipients;
@@ -339,60 +355,69 @@ void ChatServer::handleGroupChatMsg(QTcpSocket *sc, const Protocol::MessageData 
         }
     }
 
-    QSqlDatabase db = QSqlDatabase::database();
-    db.transaction();
-
-    QSqlQuery ins(db);
-    ins.prepare("INSERT INTO group_messages(group_id, from_id, body, kind, created_at) "
-                "VALUES (?, ?, ?, ?, ?);");
-    ins.addBindValue(req->group_id);
-    ins.addBindValue(me.m_user_id);
-    ins.addBindValue(req->text);
-    ins.addBindValue(req->kind);
-    ins.addBindValue(push.ts);
-
-    if (!ins.exec())
+    if (msg_id <= 0)
     {
-        LOG_DEBUG() << "群消息落库失败:" << ins.lastError().text();
-        db.rollback();
-        return;
-    }
-    push.msg_id = ins.lastInsertId().toLongLong();
+        QSqlDatabase db = QSqlDatabase::database();
+        db.transaction();
 
-    // 在线成员的游标用一条 UPDATE 批量推进，不再逐人写
-    if (push.msg_id > 0 && !online_ids.isEmpty())
-    {
-        constexpr int kChunk = 400;
+        QSqlQuery ins(db);
+        ins.prepare("INSERT INTO group_messages(group_id, from_id, body, kind, created_at) "
+                    "VALUES (?, ?, ?, ?, ?);");
+        ins.addBindValue(req->group_id);
+        ins.addBindValue(me.m_user_id);
+        ins.addBindValue(req->text);
+        ins.addBindValue(req->kind);
+        ins.addBindValue(push.ts);
 
-        for (int start = 0; start < online_ids.size(); start += kChunk)
+        if (!ins.exec())
         {
-            const QList<qint64> part = online_ids.mid(start, kChunk);
-
-            QStringList placeholders;
-            for (int i = 0; i < part.size(); ++i)
-                placeholders.append(QStringLiteral("?"));
-
-            QSqlQuery upd(db);
-            upd.prepare("UPDATE group_members SET last_msg_id = ? "
-                        "WHERE group_id = ? AND last_msg_id < ? "
-                        "AND user_id IN (" + placeholders.join(QLatin1Char(',')) + ");");
-            upd.addBindValue(push.msg_id);
-            upd.addBindValue(req->group_id);
-            upd.addBindValue(push.msg_id);
-            for (qint64 id : part)
-                upd.addBindValue(id);
-
-            if (!upd.exec())
-                LOG_DEBUG() << "批量更新群游标失败:" << upd.lastError().text();
+            LOG_DEBUG() << "群消息落库失败:" << ins.lastError().text();
+            db.rollback();
+            return;
         }
+        msg_id = ins.lastInsertId().toLongLong();
+
+        // 在线成员的游标用一条 UPDATE 批量推进，不再逐人写
+        if (msg_id > 0 && !online_ids.isEmpty())
+        {
+            constexpr int kChunk = 400;
+
+            for (int start = 0; start < online_ids.size(); start += kChunk)
+            {
+                const QList<qint64> part = online_ids.mid(start, kChunk);
+
+                QStringList placeholders;
+                for (int i = 0; i < part.size(); ++i)
+                    placeholders.append(QStringLiteral("?"));
+
+                QSqlQuery upd(db);
+                upd.prepare("UPDATE group_members SET last_msg_id = ? "
+                            "WHERE group_id = ? AND last_msg_id < ? "
+                            "AND user_id IN (" + placeholders.join(QLatin1Char(',')) + ");");
+                upd.addBindValue(msg_id);
+                upd.addBindValue(req->group_id);
+                upd.addBindValue(msg_id);
+                for (qint64 id : part)
+                    upd.addBindValue(id);
+
+                if (!upd.exec())
+                    LOG_DEBUG() << "批量更新群游标失败:" << upd.lastError().text();
+            }
+        }
+
+        if (!db.commit())
+        {
+            LOG_DEBUG() << "群消息事务提交失败:" << db.lastError().text();
+            db.rollback();
+            return;
+        }
+
+        if (!memo_key.isEmpty())
+            m_group_request_memos.insert(memo_key, RequestMemo{msg_id, push.ts,
+                                                                QDateTime::currentMSecsSinceEpoch()});
     }
 
-    if (!db.commit())
-    {
-        LOG_DEBUG() << "群消息事务提交失败:" << db.lastError().text();
-        db.rollback();
-        return;
-    }
+    push.msg_id = msg_id;
 
     Protocol::MessageData out;
     out.type = Protocol::MessageType::Group_chat;

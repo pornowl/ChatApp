@@ -99,9 +99,10 @@ void ChatServer::handleSingleChatMsg(QTcpSocket *sc, const Protocol::MessageData
             LOG_DEBUG() << "非好友单聊被拒绝 from =" << me.m_user_id << "to =" << req->to_id;
             Protocol::OperationResult denied;
             denied.ok = false;
-            denied.message = QStringLiteral("只能给好友发送消息");
+            denied.message = QStringLiteral("消息发送失败，你还不是对方好友");
             Protocol::MessageData out;
             out.type = Protocol::MessageType::Operation_result;
+            out.request_id = msg.request_id;
             out.data = denied.toJson();
             sendMessage(sc, out);
             return;
@@ -129,17 +130,41 @@ void ChatServer::handleSingleChatMsg(QTcpSocket *sc, const Protocol::MessageData
     push.to_id = req->to_id;
     push.text = req->text;
     push.kind = req->kind;
-    push.ts = QDateTime::currentMSecsSinceEpoch();
+    push.request_id = msg.request_id;
 
-    push.request_id = msg.request_id;   // 发回发送方，方便他认领本地那条“发送中”
+    qint64 msg_id = 0;
+    const QString memo_key = msg.request_id.isEmpty()
+                                 ? QString()
+                                 : QStringLiteral("%1|%2").arg(me.m_user_id).arg(msg.request_id);
 
-    // 先落库：对方离线时这条就留在 messages 里（delivered = 0），等他上线补发
-    const qint64 msg_id = MessageStore::save(push.from_id, push.to_id, push.text, push.ts, req->kind);
+    // 客户端超时重试会复用 request_id：只落库一次，重复请求复用原 msg_id 和时间
+    if (!memo_key.isEmpty())
+    {
+        const auto memo = m_single_request_memos.constFind(memo_key);
+        if (memo != m_single_request_memos.constEnd())
+        {
+            msg_id = memo->msg_id;
+            push.ts = memo->ts;
+        }
+    }
+
     if (msg_id <= 0)
     {
-        LOG_DEBUG() << "消息落库失败，放弃本次投递";
-        return;
+        push.ts = QDateTime::currentMSecsSinceEpoch();
+
+        // 先落库：对方离线时这条就留在 messages 里（delivered = 0），等他上线补发
+        msg_id = MessageStore::save(push.from_id, push.to_id, push.text, push.ts, req->kind);
+        if (msg_id <= 0)
+        {
+            LOG_DEBUG() << "消息落库失败，放弃本次投递";
+            return;
+        }
+
+        if (!memo_key.isEmpty())
+            m_single_request_memos.insert(memo_key, RequestMemo{msg_id, push.ts,
+                                                                 QDateTime::currentMSecsSinceEpoch()});
     }
+
     push.msg_id = msg_id;
 
     Protocol::MessageData out;
@@ -515,4 +540,62 @@ void ChatServer::handleFriendRequestReplyMsg(QTcpSocket *sc, const Protocol::Mes
         out.data = res.toJson();
         sendMessage(peer, out);
     }
+}
+
+void ChatServer::handleFriendDeleteMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
+{
+    auto req = Protocol::FriendDeleteRequest::fromJson(msg.data);
+    const ClientInfo &me = m_clients[sc];
+
+    Protocol::FriendDeleteResult res;
+    res.to_id = req ? req->to_id : 0;
+
+    if (!req)
+    {
+        res.err = QStringLiteral("请求格式错误");
+    }
+    else if (me.m_user_id <= 0)
+    {
+        res.err = QStringLiteral("未登录");
+    }
+    else if (req->to_id <= 0 || req->to_id == me.m_user_id)
+    {
+        res.err = QStringLiteral("好友不存在");
+    }
+    else
+    {
+        SqlScope sql_scope(QStringLiteral("friend.delete"));
+
+        QSqlQuery check;
+        check.prepare("SELECT 1 FROM friends WHERE user_id = ? AND friend_id = ? LIMIT 1;");
+        check.addBindValue(me.m_user_id);
+        check.addBindValue(req->to_id);
+
+        if (!check.exec() || !check.next())
+        {
+            res.err = QStringLiteral("你们还不是好友");
+        }
+        else
+        {
+            QSqlQuery del;
+            del.prepare("DELETE FROM friends "
+                        "WHERE (user_id = ? AND friend_id = ?) "
+                        "   OR (user_id = ? AND friend_id = ?);");
+            del.addBindValue(me.m_user_id);
+            del.addBindValue(req->to_id);
+            del.addBindValue(req->to_id);
+            del.addBindValue(me.m_user_id);
+
+            if (del.exec())
+                res.ok = true;
+            else
+                res.err = QStringLiteral("删除好友失败，请稍后重试");
+        }
+    }
+
+    Protocol::MessageData out;
+    out.type = Protocol::MessageType::Friend_delete_result;
+    out.request_id = msg.request_id;
+    out.data = res.toJson();
+    sendMessage(sc, out);
 }

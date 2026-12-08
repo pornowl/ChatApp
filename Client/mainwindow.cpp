@@ -6,6 +6,7 @@
 #include <QScrollBar>
 #include <QDateTime>
 #include <QTimer>
+#include <QUuid>
 #include <QMessageBox>
 #include <QInputDialog>
 #include <QLineEdit>
@@ -131,7 +132,7 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
             "              font-size:18px; font-weight:bold; padding-bottom:8px; }"
             "QToolButton:hover { background:#f0f0f0; border-radius:6px; }"));
         m_btn_chat_more->setVisible(false);
-        connect(m_btn_chat_more, &QToolButton::clicked, this, &MainWindow::openGroupDetail);
+        connect(m_btn_chat_more, &QToolButton::clicked, this, &MainWindow::openChatDetail);
         header_layout->addWidget(m_btn_chat_more);
 
         ui->verticalLayout_3->insertWidget(0, header);
@@ -149,6 +150,15 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
             this, &MainWindow::inviteFriendsToGroup);
     connect(m_group_detail, &GroupDetailWidget::memberClicked,
             this, &MainWindow::showGroupMemberInfo);
+    connect(m_group_detail, &GroupDetailWidget::leaveRequested,
+            this, &MainWindow::onLeaveGroup);
+
+    m_friend_detail = new FriendDetailWidget(this);
+    ui->stackChat->addWidget(m_friend_detail);
+    connect(m_friend_detail, &FriendDetailWidget::backRequested,
+            this, &MainWindow::closeFriendDetail);
+    connect(m_friend_detail, &FriendDetailWidget::deleteRequested,
+            this, &MainWindow::onDeleteFriend);
 
     // 输入框的 Ctrl+V 要能识别"剪贴板里是图片"
     ui->editInput->installEventFilter(this);
@@ -247,6 +257,43 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
             break;
         }
         rebuildFriendList(res->friends);
+        break;
+    }
+    case Protocol::MessageType::Friend_delete_result:
+    {
+        auto res = Protocol::FriendDeleteResult::fromJson(msg.data);
+        if (!res)
+            break;
+
+        if (!res->ok)
+        {
+            if (m_detail_friend_id == res->to_id && m_friend_detail)
+            {
+                m_friend_detail->setDeleteEnabled(true);
+                m_friend_detail->showStatus(res->err, true);
+            }
+            QToolTip::showText(QCursor::pos(), res->err, this, QRect(), 3000);
+            break;
+        }
+
+        // 只删好友关系，不删本地会话/消息/资料；历史仍然可以渲染
+        m_friends.remove(res->to_id);
+        m_known_friend_ids.remove(res->to_id);
+
+        for (int i = ui->listFriends->count() - 1; i >= 0; --i)
+        {
+            QListWidgetItem *item = ui->listFriends->item(i);
+            if (item->data(RoleType).toInt() == static_cast<int>(ContactType::Friend)
+                && item->data(RoleId).toLongLong() == res->to_id)
+            {
+                delete ui->listFriends->takeItem(i);
+            }
+        }
+
+        if (m_detail_friend_id == res->to_id)
+            closeFriendDetail();
+
+        QToolTip::showText(QCursor::pos(), QStringLiteral("已删除好友"), this, QRect(), 3000);
         break;
     }
     case Protocol::MessageType::Single_chat:
@@ -423,6 +470,20 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
             break;
 
         qDebug() << "操作结果:" << res->ok << res->message;
+
+        // 发送失败回执：把对应“发送中”气泡标成失败，并显示服务端原因
+        if (!res->ok && !msg.request_id.isEmpty())
+        {
+            m_pending_sends.remove(msg.request_id);
+            m_store.markFailed(msg.request_id);
+            if (TextBubble *bubble = m_bubble_by_request.take(msg.request_id))
+            {
+                bubble->setStatus(res->message.isEmpty()
+                                      ? stateText(-1)
+                                      : res->message);
+            }
+        }
+
         ui->labelAddHint->setText(res->message);
         // 一律不弹窗：成功类由 Friend_list / Group_list 体现；
         // 失败也只用 3 秒自动消失的气泡提示一下，像“已读/已发送”那样轻量
@@ -597,6 +658,45 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
 
         // 快照到达后刷新当前群已有气泡的昵称/头像
         refreshGroupBubbles(res->group_id);
+        break;
+    }
+    case Protocol::MessageType::Group_leave_result:
+    {
+        auto res = Protocol::GroupLeaveResult::fromJson(msg.data);
+        if (!res)
+            break;
+
+        if (!res->ok)
+        {
+            if (m_group_detail && m_detail_group_id == res->group_id)
+                m_group_detail->showStatus(res->err, true);
+            QToolTip::showText(QCursor::pos(), res->err, this, QRect(), 3000);
+            break;
+        }
+
+        // 服务端已经移除成员关系；本地保留历史消息，只移出群列表
+        m_group_names.remove(res->group_id);
+        m_group_owners.remove(res->group_id);
+        m_group_member_counts.remove(res->group_id);
+        m_group_profile_versions.remove(res->group_id);
+        m_my_group_nicknames.remove(res->group_id);
+        m_group_profile_requests.remove(res->group_id);
+        m_group_members.clear();
+
+        for (int i = ui->listGroups->count() - 1; i >= 0; --i)
+        {
+            QListWidgetItem *item = ui->listGroups->item(i);
+            if (item->data(RoleType).toInt() == static_cast<int>(ContactType::Group)
+                && item->data(RoleId).toLongLong() == res->group_id)
+            {
+                delete ui->listGroups->takeItem(i);
+            }
+        }
+
+        if (m_detail_group_id == res->group_id)
+            closeGroupDetail();
+
+        QToolTip::showText(QCursor::pos(), QStringLiteral("已退出群聊"), this, QRect(), 3000);
         break;
     }
     case Protocol::MessageType::Group_nickname_result:
@@ -922,27 +1022,47 @@ void MainWindow::reportMessageState(qint64 msg_id, Protocol::MessageState state)
     m_sc->sendMessage(Protocol::MessageType::Message_status, st.toJson());
 }
 
-void MainWindow::trackPendingSend(const QString &request_id, TextBubble *bubble)
+void MainWindow::trackPendingSend(const PendingSend &pending, TextBubble *bubble)
+{
+    if (pending.request_id.isEmpty())
+        return;
+
+    if (bubble)
+        m_bubble_by_request.insert(pending.request_id, bubble);
+
+    m_pending_sends.insert(pending.request_id, pending);
+    scheduleSendRetry(pending.request_id);
+}
+
+void MainWindow::scheduleSendRetry(const QString &request_id)
 {
     if (request_id.isEmpty())
         return;
 
-    if (bubble)
-        m_bubble_by_request.insert(request_id, bubble);
-    m_pending_sends.insert(request_id);
-
     QTimer::singleShot(SendTimeoutMs, this, [this, request_id]()
     {
-        if (!m_pending_sends.remove(request_id))
+        auto it = m_pending_sends.find(request_id);
+        if (it == m_pending_sends.end())
             return;
 
-        qDebug() << "发送超时，标记失败 request_id =" << request_id;
-        m_store.markFailed(request_id);
-        if (TextBubble *b = m_bubble_by_request.value(request_id, nullptr))
+        if (it->attempts >= SendMaxAttempts)
         {
-            b->setStatus(stateText(-1));
-            m_bubble_by_request.remove(request_id);
+            qDebug() << "发送重试次数用尽，标记失败 request_id =" << request_id;
+            m_pending_sends.erase(it);
+            m_store.markFailed(request_id);
+
+            if (TextBubble *b = m_bubble_by_request.take(request_id))
+                b->setStatus(stateText(-1));
+            return;
         }
+
+        ++it->attempts;
+        qDebug() << "发送超时，重试 request_id =" << request_id
+                 << "attempt =" << it->attempts;
+
+        // 同一个 request_id 重发：服务端按发送者 + request_id 做幂等
+        m_sc->sendMessage(it->type, it->data, it->request_id);
+        scheduleSendRetry(request_id);
     });
 }
 
@@ -1029,7 +1149,6 @@ void MainWindow::clearBubble()
 {
     m_bubble_by_request.clear();
     m_bubble_by_msg.clear();
-    m_pending_sends.clear();
 
     while (ui->verticalLayout_4->count() > 1)
     {
@@ -1297,7 +1416,11 @@ void MainWindow::openConversation(ContactType type, qint64 id, const QString &ti
     // 从详情页切回来（或换会话）：收起详情，“...”只给群聊看
     m_detail_group_id = 0;
     if (m_btn_chat_more)
-        m_btn_chat_more->setVisible(type == ContactType::Group);
+    {
+        m_btn_chat_more->setVisible(type == ContactType::Group || type == ContactType::Friend);
+        m_btn_chat_more->setToolTip(type == ContactType::Group ? QStringLiteral("群聊详情")
+                                                               : QStringLiteral("好友详情"));
+    }
 
     clearBubble();  // 清空消息气泡
     m_stick_to_bottom = true;
@@ -1374,6 +1497,11 @@ void MainWindow::openConversation(ContactType type, qint64 id, const QString &ti
                                                            : (m.is_self ? m_my_info.uid : 0));
             if (bubble && m.server_id > 0 && !is_group)
                 m_bubble_by_msg.insert(m.server_id, bubble);
+
+            // 重试期间重新打开会话：把“发送中”气泡重新挂回 request_id，
+            // 这样随后到达的回执/失败状态还能更新它
+            if (bubble && m.is_self && m.state == 0 && !m.request_id.isEmpty())
+                m_bubble_by_request.insert(m.request_id, bubble);
 
 
             if (bubble && m.kind == 2)
@@ -1647,25 +1775,30 @@ void MainWindow::sendMessageBody(const QString &body, int kind)
         req.group_id = gid;
         req.text = body;
         req.kind = kind;
-        const QString request_id = m_sc->sendMessage(Protocol::MessageType::Group_chat, req.toJson());
+
+        PendingSend pending;
+        pending.request_id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        pending.type = Protocol::MessageType::Group_chat;
+        pending.data = req.toJson();
+        pending.peer_type = static_cast<int>(ContactType::Group);
+        pending.peer_id = gid;
+        pending.body = body;
+        pending.ts = ts;
+        pending.kind = kind;
+        pending.attempts = 1;
+
+        // 即使当前没连上，也先建立本地“发送中”；后续按次数重试
+        m_sc->sendMessage(pending.type, pending.data, pending.request_id);
 
         const int peer_type = static_cast<int>(ContactType::Group);
-        if (request_id.isEmpty())
-        {
-            m_store.saveOutgoing(peer_type, gid, body, ts, QString(), -1, kind);
-            addBubble(m_my_info.nickname, body, true, now, -1, m_my_info.avatar, kind);
-            updateConversationPreview(m_current_conv_key, previewText(body, kind), now.toString("HH:mm"));
-            return;
-        }
-
-        m_store.saveOutgoing(peer_type, gid, body, ts, request_id, 0, kind);
+        m_store.saveOutgoing(peer_type, gid, body, ts, pending.request_id, 0, kind);
 
         const QString self_name = m_my_group_nicknames.value(gid).isEmpty()
                                       ? m_my_info.nickname
                                       : m_my_group_nicknames.value(gid);
         TextBubble *bubble = addBubble(self_name, body, true, now, 0, m_my_info.avatar, kind,
                                        m_my_info.uid);
-        trackPendingSend(request_id, bubble);
+        trackPendingSend(pending, bubble);
         updateConversationPreview(m_current_conv_key, previewText(body, kind), now.toString("HH:mm"));
         return;
     }
@@ -1695,21 +1828,25 @@ void MainWindow::sendMessageBody(const QString &body, int kind)
     req.to_id = m_current_peer_id;
     req.text = body;
     req.kind = kind;
-    const QString request_id = m_sc->sendMessage(Protocol::MessageType::Single_chat, req.toJson());
 
-    if (request_id.isEmpty())
-    {
-        qDebug() << "未连接服务器，消息发送失败";
-        m_store.saveOutgoing(peer_type, m_current_peer_id, body, now.toMSecsSinceEpoch(), QString(), -1, kind);
-        addBubble(m_my_info.nickname, body, true, now, -1, m_my_info.avatar, kind);
-        updateConversationPreview(m_current_conv_key, previewText(body, kind), now.toString("HH:mm"));
-        return;
-    }
+    PendingSend pending;
+    pending.request_id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    pending.type = Protocol::MessageType::Single_chat;
+    pending.data = req.toJson();
+    pending.peer_type = peer_type;
+    pending.peer_id = m_current_peer_id;
+    pending.body = body;
+    pending.ts = now.toMSecsSinceEpoch();
+    pending.kind = kind;
+    pending.attempts = 1;
 
-    m_store.saveOutgoing(peer_type, m_current_peer_id, body, now.toMSecsSinceEpoch(), request_id, 0, kind);
+    // 没连上服务端也先保留“发送中”，由重试逻辑决定最终失败
+    m_sc->sendMessage(pending.type, pending.data, pending.request_id);
+
+    m_store.saveOutgoing(peer_type, m_current_peer_id, body, pending.ts, pending.request_id, 0, kind);
 
     TextBubble *bubble = addBubble(m_my_info.nickname, body, true, now, 0, m_my_info.avatar, kind);
-    trackPendingSend(request_id, bubble);
+    trackPendingSend(pending, bubble);
 
     updateConversationPreview(m_current_conv_key, previewText(body, kind), now.toString("HH:mm"));
 }
@@ -2198,6 +2335,103 @@ void MainWindow::closeGroupDetail()
     m_detail_group_id = 0;
     ui->stackChat->setCurrentIndex(ChatPageIndex);
     ui->editInput->setFocus();
+}
+
+void MainWindow::openChatDetail()
+{
+    if (m_current_peer_id <= 0)
+        return;
+
+    if (m_current_peer_type == ContactType::Group)
+        openGroupDetail();
+    else
+        openFriendDetail();
+}
+
+void MainWindow::openFriendDetail()
+{
+    if (m_current_peer_type != ContactType::Friend || m_current_peer_id <= 0)
+        return;
+
+    m_detail_friend_id = m_current_peer_id;
+    m_detail_group_id = 0;
+
+    Protocol::FriendInfo profile;
+    QString account;
+    QString nickname;
+    QString avatar;
+
+    if (m_store.userProfile(m_detail_friend_id, profile))
+    {
+        account = profile.account;
+        nickname = profile.nickname;
+        avatar = profile.avatar;
+    }
+    else if (m_friends.contains(m_detail_friend_id))
+    {
+        const Protocol::FriendInfo &f = m_friends[m_detail_friend_id];
+        account = f.account;
+        nickname = f.nickname;
+        avatar = f.avatar;
+    }
+    else
+    {
+        account = contactDisplayName(ContactType::Friend, m_detail_friend_id);
+        nickname = account;
+        avatar = m_avatar_by_user.value(m_detail_friend_id);
+    }
+
+    m_friend_detail->setFriend(m_detail_friend_id, account, nickname, avatar);
+    ui->stackChat->setCurrentIndex(FriendDetailPageIndex);
+}
+
+void MainWindow::closeFriendDetail()
+{
+    m_detail_friend_id = 0;
+    ui->stackChat->setCurrentIndex(ChatPageIndex);
+    ui->editInput->setFocus();
+}
+
+void MainWindow::onDeleteFriend(qint64 uid)
+{
+    if (uid <= 0)
+        return;
+
+    const QMessageBox::StandardButton answer = QMessageBox::question(
+        this, QStringLiteral("删除好友"),
+        QStringLiteral("确定删除该好友吗？聊天记录不会删除。"),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+
+    if (answer != QMessageBox::Yes)
+        return;
+
+    m_friend_detail->setDeleteEnabled(false);
+    m_friend_detail->showStatus(QStringLiteral("正在删除..."));
+
+    Protocol::FriendDeleteRequest req;
+    req.to_id = uid;
+    m_sc->sendMessage(Protocol::MessageType::Friend_delete, req.toJson());
+}
+
+void MainWindow::onLeaveGroup()
+{
+    if (m_current_peer_type != ContactType::Group || m_current_peer_id <= 0)
+        return;
+
+    const QMessageBox::StandardButton answer = QMessageBox::question(
+        this, QStringLiteral("退出群聊"),
+        QStringLiteral("确定退出该群聊吗？聊天记录不会删除。"),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+
+    if (answer != QMessageBox::Yes)
+        return;
+
+    if (m_group_detail)
+        m_group_detail->showStatus(QStringLiteral("正在退出..."));
+
+    Protocol::GroupLeaveRequest req;
+    req.group_id = m_current_peer_id;
+    m_sc->sendMessage(Protocol::MessageType::Group_leave, req.toJson());
 }
 
 void MainWindow::requestGroupDetail(qint64 group_id)

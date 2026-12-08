@@ -397,8 +397,30 @@ void ChatServer::initServer()
           "name TEXT NOT NULL,"
           "owner_id INTEGER NOT NULL,"
           "created_at INTEGER NOT NULL,"
+          "profile_version INTEGER NOT NULL DEFAULT 1,"
           "FOREIGN KEY (owner_id) REFERENCES users(user_id));";
     if (!q.exec(sql)) { LOG_CRITICAL() << "创建 groups 表失败:" << q.lastError().text(); return; }
+
+    // 兼容没有 profile_version 的旧库；测试流程会直接删库，这里只是兜底
+    {
+        QSqlQuery info(db);
+        bool has_profile_version = false;
+        if (info.exec(QStringLiteral("PRAGMA table_info(groups);")))
+        {
+            while (info.next())
+            {
+                if (info.value(1).toString() == QStringLiteral("profile_version"))
+                    has_profile_version = true;
+            }
+        }
+        if (!has_profile_version
+            && !q.exec(QStringLiteral(
+                "ALTER TABLE groups ADD COLUMN profile_version INTEGER NOT NULL DEFAULT 1;")))
+        {
+            LOG_CRITICAL() << "补充 groups.profile_version 失败:" << q.lastError().text();
+            return;
+        }
+    }
 
     sql = "CREATE TABLE IF NOT EXISTS group_members("
           "group_id INTEGER NOT NULL,"

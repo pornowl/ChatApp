@@ -5,6 +5,8 @@
 #include <QList>
 #include <QtGlobal>
 
+#include "protocol.h"
+
 class QSqlDatabase;
 
 // 本地的一条消息
@@ -18,6 +20,8 @@ struct LocalMessage
     QString request_id;         // 自己发的消息：用来认领服务端回执
     int     state = 0;          // 0=发送中 1=已发送 2=已送达 3=已读
     QString sender_name;        // 群消息里显示"谁发的"
+    qint64  sender_id = 0;      // 群消息发送者 user_id
+    QString sender_avatar;      // 群消息发送者头像
     int     kind = 0;           // 0=文本 1=图片（body 是 base64）
 };
 
@@ -39,14 +43,20 @@ public:
     LocalStore() = default;
     ~LocalStore();
 
-    bool open(qint64 user_id);
+    bool open(qint64 uid);
     void close();
     bool isOpen() const { return m_open; }
+
+    // 账号目录下的 account.json：个人资料快照
+    bool saveAccountInfo(qint64 uid, const QString &account, const QString &nickname,
+                         const QString &avatar);
 
     // 存一条消息；server_id > 0 时按 server_id 去重（离线补发重发不会重复入库）
     bool saveMessage(int peer_type, qint64 peer_id, bool is_self,
                      const QString &body, qint64 ts, qint64 server_id = 0,
-                     const QString &sender_name = QString(), int kind = 0);
+                     const QString &sender_name = QString(), int kind = 0,
+                     int state = 0, qint64 sender_id = 0,
+                     const QString &sender_avatar = QString());
 
     // 存一条"自己发出去"的消息（state 默认 0=发送中；没连上服务器时直接传 -1=失败）
     bool saveOutgoing(int peer_type, qint64 peer_id, const QString &body,
@@ -58,8 +68,25 @@ public:
     // 超时没回执：标成发送失败（-1）
     bool markFailed(const QString &request_id);
 
-    // 更新状态（2=已送达 3=已读），只往前推进
-    bool setState(qint64 server_id, int state);
+    // 好友资料本地缓存：好友列表仍从服务端拉取，这里只负责消息渲染
+    bool upsertUserProfiles(const QList<Protocol::FriendInfo> &friends);
+    bool userProfile(qint64 uid, Protocol::FriendInfo &out) const;
+
+    // 群列表资料：登录后从服务端拉取，供 chatitem/群标题本地渲染
+    bool upsertGroups(const QList<Protocol::GroupInfo> &groups);
+    bool groupInfo(qint64 group_id, Protocol::GroupInfo &out) const;
+    bool updateGroupInfo(qint64 group_id, const QString &name, qint64 owner_id,
+                         int member_count, int profile_version);
+
+    // 群成员资料本地缓存：整群快照按 version 覆盖，退群成员保留 active=0 供历史消息渲染
+    bool replaceGroupProfiles(qint64 group_id, int version,
+                              const QList<Protocol::GroupMemberInfo> &members);
+    bool groupMemberProfile(qint64 group_id, qint64 user_id,
+                            Protocol::GroupMemberInfo &out) const;
+    int groupProfileVersion(qint64 group_id) const;
+
+    // 更新状态（2=已送达 3=已读），只往前推进；单聊/群聊 msg_id 会撞号，必须带 peer_type
+    bool setState(int peer_type, qint64 server_id, int state);
 
     // 本地是否已经有这条服务端消息（群里离线补发重复到达时用来跳过）
     bool hasServerMessage(int peer_type, qint64 server_id) const;
@@ -78,7 +105,7 @@ public:
 
 private:
     bool initSchema();
-    QString filePath(qint64 user_id) const;
+    QString filePath(qint64 uid) const;
 
     // 当前库的表结构和代码对不上（对不上就备份重建，不做 ALTER）
     bool schemaIsOutdated(QSqlDatabase &db) const;

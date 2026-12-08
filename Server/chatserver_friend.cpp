@@ -52,8 +52,6 @@ void ChatServer::deliverOfflineMessages(QTcpSocket *sc, qint64 user_id)
         push.msg_id        = m.msg_id;
         push.from_id       = m.from_id;
         push.to_id         = m.to_id;
-        push.from_account  = m.from_account;
-        push.from_nickname = m.from_nickname;
         push.text          = m.body;
         push.kind          = m.kind;
         push.ts            = m.created_at;
@@ -89,6 +87,27 @@ void ChatServer::handleSingleChatMsg(QTcpSocket *sc, const Protocol::MessageData
         return;
     }
 
+    // 单聊权限由服务端好友关系决定，客户端本地缓存不参与鉴权
+    if (req->to_id != me.m_user_id)
+    {
+        QSqlQuery friend_check;
+        friend_check.prepare("SELECT 1 FROM friends WHERE user_id = ? AND friend_id = ? LIMIT 1;");
+        friend_check.addBindValue(me.m_user_id);
+        friend_check.addBindValue(req->to_id);
+        if (!friend_check.exec() || !friend_check.next())
+        {
+            LOG_DEBUG() << "非好友单聊被拒绝 from =" << me.m_user_id << "to =" << req->to_id;
+            Protocol::OperationResult denied;
+            denied.ok = false;
+            denied.message = QStringLiteral("只能给好友发送消息");
+            Protocol::MessageData out;
+            out.type = Protocol::MessageType::Operation_result;
+            out.data = denied.toJson();
+            sendMessage(sc, out);
+            return;
+        }
+    }
+
     SqlScope sql_scope(QStringLiteral("chat.single"));
 
     // 查一下对方当前的账号，仅用于日志/展示
@@ -108,8 +127,6 @@ void ChatServer::handleSingleChatMsg(QTcpSocket *sc, const Protocol::MessageData
     Protocol::SingleChatPush push;
     push.from_id = me.m_user_id;
     push.to_id = req->to_id;
-    push.from_account = me.m_account;
-    push.from_nickname = me.m_nickname;
     push.text = req->text;
     push.kind = req->kind;
     push.ts = QDateTime::currentMSecsSinceEpoch();

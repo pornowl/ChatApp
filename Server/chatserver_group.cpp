@@ -49,7 +49,7 @@ bool ChatServer::buildGroupMemberList(qint64 group_id, Protocol::GroupMemberList
     res.group_id = group_id;
 
     QSqlQuery g;
-    g.prepare("SELECT name, owner_id FROM groups WHERE group_id = ?;");
+    g.prepare("SELECT name, owner_id, profile_version FROM groups WHERE group_id = ?;");
     g.addBindValue(group_id);
 
     if (!g.exec() || !g.next())
@@ -60,6 +60,7 @@ bool ChatServer::buildGroupMemberList(qint64 group_id, Protocol::GroupMemberList
 
     res.group_name = g.value(0).toString();
     res.owner_id = g.value(1).toLongLong();
+    res.profile_version = g.value(2).toInt();
 
     QSqlQuery q;
     q.prepare("SELECT u.user_id, u.account, u.nickname, u.avatar, "
@@ -145,6 +146,15 @@ QList<qint64> ChatServer::groupMemberIds(qint64 group_id) const
 
 // 群成员有变化（有人进群 / 改了群内昵称）时，给所有在线成员广播最新详情。
 // 详情只查一次、只序列化一次，避免 O(成员数) 次数据库查询。
+void ChatServer::bumpGroupProfileVersion(qint64 group_id)
+{
+    QSqlQuery q;
+    q.prepare("UPDATE groups SET profile_version = profile_version + 1 WHERE group_id = ?;");
+    q.addBindValue(group_id);
+    if (!q.exec())
+        LOG_WARNING() << "递增群资料版本失败 group =" << group_id << q.lastError().text();
+}
+
 void ChatServer::pushGroupMemberList(qint64 group_id)
 {
     Protocol::GroupMemberListResult res;
@@ -185,7 +195,7 @@ ChatServer::buildGroupLists(const QList<qint64> &user_ids)
             placeholders.append(QStringLiteral("?"));
 
         QSqlQuery q;
-        q.prepare("SELECT gm.user_id, g.group_id, g.name, g.owner_id, COUNT(m2.user_id) "
+        q.prepare("SELECT gm.user_id, g.group_id, g.name, g.owner_id, g.profile_version, COUNT(m2.user_id) "
                   "FROM group_members gm "
                   "JOIN groups g ON g.group_id = gm.group_id "
                   "LEFT JOIN group_members m2 ON m2.group_id = g.group_id "
@@ -210,7 +220,8 @@ ChatServer::buildGroupLists(const QList<qint64> &user_ids)
             info.group_id     = q.value(1).toLongLong();
             info.name         = q.value(2).toString();
             info.owner_id     = q.value(3).toLongLong();
-            info.member_count = q.value(4).toInt();
+            info.profile_version = q.value(4).toInt();
+            info.member_count = q.value(5).toInt();
 
             result[user_id].groups.append(info);
         }
@@ -296,13 +307,12 @@ void ChatServer::handleGroupChatMsg(QTcpSocket *sc, const Protocol::MessageData 
     Protocol::GroupChatPush push;
     push.group_id      = req->group_id;
     push.from_id       = me.m_user_id;
-    push.from_account  = me.m_account;
-    push.from_nickname = groupNickname(req->group_id, me.m_user_id);
-    if (push.from_nickname.isEmpty())
-        push.from_nickname = me.m_nickname;
     push.text          = req->text;
     push.kind          = req->kind;
+    push.file_name     = req->file_name;
+    push.file_size     = req->file_size;
     push.ts            = QDateTime::currentMSecsSinceEpoch();
+    push.request_id    = msg.request_id;
 
     // 先找出在线成员（反查表 O(1)），离线成员的游标不动
     QList<qint64> online_ids;
@@ -436,12 +446,8 @@ void ChatServer::deliverOfflineGroupMessages(QTcpSocket *sc, qint64 user_id)
         for (int guard = 0; guard < 1000; ++guard)
         {
             QSqlQuery q;
-            q.prepare("SELECT gm.msg_id, gm.from_id, u.account, "
-                      "       COALESCE(n.nickname, u.nickname), gm.body, gm.created_at, gm.kind "
+            q.prepare("SELECT gm.msg_id, gm.from_id, gm.body, gm.created_at, gm.kind "
                       "FROM group_messages gm "
-                      "JOIN users u ON u.user_id = gm.from_id "
-                      "LEFT JOIN group_member_nicknames n "
-                      "  ON n.group_id = gm.group_id AND n.user_id = gm.from_id "
                       "WHERE gm.group_id = ? AND gm.msg_id > ? "
                       "ORDER BY gm.msg_id LIMIT 200;");
             q.addBindValue(g.group_id);
@@ -461,11 +467,9 @@ void ChatServer::deliverOfflineGroupMessages(QTcpSocket *sc, qint64 user_id)
                 push.group_id      = g.group_id;
                 push.msg_id        = q.value(0).toLongLong();
                 push.from_id       = q.value(1).toLongLong();
-                push.from_account  = q.value(2).toString();
-                push.from_nickname = q.value(3).toString();
-                push.text          = q.value(4).toString();
-                push.ts            = q.value(5).toLongLong();
-                push.kind          = q.value(6).toInt();
+                push.text          = q.value(2).toString();
+                push.ts            = q.value(3).toLongLong();
+                push.kind          = q.value(4).toInt();
 
                 Protocol::MessageData out;
                 out.type = Protocol::MessageType::Group_chat;

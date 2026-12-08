@@ -33,6 +33,11 @@ public:
     // 设置头像（服务端给的文件名，如 "03.png"）
     void setAvatar(const QString &name, const QString &fallback_text = QString());
 
+    // 群消息用：记录发送者，资料缓存更新后重新设置昵称/头像
+    void setSenderId(qint64 user_id) { m_sender_id = user_id; }
+    qint64 senderId() const { return m_sender_id; }
+    void setSenderProfile(const QString &name, const QString &avatar);
+
 signals:
     // kind=2 的文件气泡被点了：去下载
     void fileClicked(const QString &fileId, const QString &fileName);
@@ -63,6 +68,7 @@ private:
 
     QString m_status;     // 发送中 / 已发送 / 已送达 / 已读
     QString m_timeText;   // "18:20"
+    qint64  m_sender_id = 0;
 };
 
 #endif // TEXTBUBBLE_H

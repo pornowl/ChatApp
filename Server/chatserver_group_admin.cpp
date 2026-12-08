@@ -289,7 +289,8 @@ void ChatServer::handleGroupRequestReplyMsg(QTcpSocket *sc, const Protocol::Mess
         add.addBindValue(reply->group_id);
         add.exec();
 
-        // 成员数 / 成员列表都变了：给所有在线成员推一份最新群列表和详情
+        // 成员数 / 成员资料都变了：版本递增后推群列表和成员快照
+        bumpGroupProfileVersion(reply->group_id);
         pushGroupListToMembers(reply->group_id);
         pushGroupMemberList(reply->group_id);
     }
@@ -392,7 +393,10 @@ void ChatServer::handleGroupNicknameSetMsg(QTcpSocket *sc, const Protocol::Messa
 
     // 改完给全体在线成员广播新成员列表（其他开着详情页的人也能看到）
     if (res.ok)
+    {
+        bumpGroupProfileVersion(res.group_id);
         pushGroupMemberList(res.group_id);
+    }
 }
 
 void ChatServer::handleGroupRenameMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
@@ -575,6 +579,7 @@ void ChatServer::handleGroupInviteMsg(QTcpSocket *sc, const Protocol::MessageDat
                             close_req.addBindValue(req->to_id);
                             close_req.exec();
 
+                            bumpGroupProfileVersion(req->group_id);
                             pushGroupListToMembers(req->group_id);
                             pushGroupMemberList(req->group_id);
                         }

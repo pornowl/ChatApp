@@ -267,7 +267,7 @@ void LoginWindow::onMessageReceived(const Protocol::MessageData &msg)
 
             // 只报告“登录成功”，主窗口由 main 里的控制器创建
             SelfInfo self_info;
-            self_info.user_id  = res->user_id;
+            self_info.uid      = res->uid;
             self_info.account  = ui->accountLineEdit->text().trimmed();
             self_info.nickname = res->nickname;
             self_info.avatar   = res->avatar;

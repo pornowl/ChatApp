@@ -33,10 +33,11 @@ inline constexpr const char* DATA      = "data";    // 分片内容（base64）
 inline constexpr const char* TOTAL     = "total";   // 总片数
 inline constexpr const char* FRIENDLIST = "friend_list";
 
-// 身份相关：user_id 才是唯一身份，account / nickname 只是"展示用的当前快照"。
+// 身份相关：uid 是客户端可见的唯一身份（当前等于 users.user_id），
+// account / nickname 只是"展示用的当前快照"。
 // 账号可以被修改，旧账号还会被释放给别人注册，所以线上寻址一律用 id。
 inline constexpr const char* ID      = "id";        // 好友列表里的 users.user_id
-inline constexpr const char* USER_ID = "user_id";   // 登录响应里"我是谁"
+inline constexpr const char* UID     = "uid";        // 客户端可见的用户唯一标识（当前就是 users.user_id）
 inline constexpr const char* FROM_ID = "from_id";   // 消息发送者 id
 inline constexpr const char* TO_ID   = "to_id";     // 消息接收者 id
 inline constexpr const char* MSG_ID  = "msg_id";    // 服务端分配的消息 id
@@ -53,6 +54,7 @@ inline constexpr const char* REQUESTED = "requested";   // 是否已发过申请
 inline constexpr const char* ACCEPT    = "accept";      // 是否同意好友申请
 inline constexpr const char* MESSAGE   = "message";     // 申请附言 / 操作结果文本
 inline constexpr const char* AVATAR    = "avatar";      // 头像文件名（客户端 qrc 里的资源，如 "03.png"）
+inline constexpr const char* PROFILE_VERSION = "profile_version"; // 群成员资料快照版本
 
 // 群聊相关
 inline constexpr const char* GROUP_ID     = "group_id";
@@ -276,7 +278,7 @@ struct LoginResponse
 {
     bool ok = false;
     QString err;
-    qint64 user_id = 0;      // 登录成功后服务端返回的唯一身份
+    qint64 uid = 0;          // 当前用户的唯一标识（内部就是 users.user_id）
     QString nickname;
     QString avatar;          // 头像文件名，如 "03.png"
     QString token;           // 会话令牌；客户端断线重连时使用
@@ -286,7 +288,7 @@ struct LoginResponse
         QJsonObject obj;
         obj[Field::RES] = ok;
         obj[Field::ERR] = err;
-        obj[Field::USER_ID] = static_cast<double>(user_id);
+        obj[Field::UID] = static_cast<double>(uid);
         obj[Field::NICKNAME] = nickname;
         obj[Field::AVATAR] = avatar;
         if (!token.isEmpty())
@@ -300,14 +302,14 @@ struct LoginResponse
             return std::nullopt;
         if (!obj.contains(Field::ERR) || !obj[Field::ERR].isString())
             return std::nullopt;
-        if (!obj.contains(Field::USER_ID) || !obj[Field::USER_ID].isDouble())
+        if (!obj.contains(Field::UID) || !obj[Field::UID].isDouble())
             return std::nullopt;
         if (!obj.contains(Field::NICKNAME) || !obj[Field::NICKNAME].isString())
             return std::nullopt;
 
         return LoginResponse{obj[Field::RES].toBool(),
                                 obj[Field::ERR].toString(),
-                                static_cast<qint64>(obj[Field::USER_ID].toDouble()),
+                                static_cast<qint64>(obj[Field::UID].toDouble()),
                                 obj[Field::NICKNAME].toString(),
                                 obj[Field::AVATAR].toString(),
                                 obj.contains(Field::TOKEN) && obj[Field::TOKEN].isString()
@@ -410,8 +412,6 @@ struct SingleChatPush
     qint64 msg_id = 0;          // 服务端分配（还没落库时为 0）
     qint64 from_id = 0;
     qint64 to_id = 0;
-    QString from_account;       // 当前账号，用于显示和纠正客户端缓存
-    QString from_nickname;
     QString text;
     int kind = 0;               // 0=文本 1=图片（text 是 base64） 2=文件（text 是 file_id）
     QString file_name;          // kind=2：文件名
@@ -426,8 +426,6 @@ struct SingleChatPush
         obj[Field::MSG_ID] = static_cast<double>(msg_id);
         obj[Field::FROM_ID] = static_cast<double>(from_id);
         obj[Field::TO_ID] = static_cast<double>(to_id);
-        obj[Field::ACCOUNT] = from_account;
-        obj[Field::NICKNAME] = from_nickname;
         obj[Field::TEXT] = text;
         obj[Field::KIND] = kind;
         obj[Field::FILE_NAME] = file_name;
@@ -451,8 +449,6 @@ struct SingleChatPush
         push.msg_id = static_cast<qint64>(obj[Field::MSG_ID].toDouble());
         push.from_id = static_cast<qint64>(obj[Field::FROM_ID].toDouble());
         push.to_id = static_cast<qint64>(obj[Field::TO_ID].toDouble());
-        push.from_account = obj[Field::ACCOUNT].toString();
-        push.from_nickname = obj[Field::NICKNAME].toString();
         push.text = obj[Field::TEXT].toString();
         push.kind = obj[Field::KIND].toInt();
         push.file_name = obj[Field::FILE_NAME].toString();
@@ -1045,6 +1041,7 @@ struct GroupInfo
     qint64  owner_id = 0;       // 群主 user_id
     QString name;
     int     member_count = 0;
+    int     profile_version = 0; // 成员资料版本：和本地缓存比较，决定是否拉快照
 
     QJsonObject toJson() const
     {
@@ -1053,6 +1050,7 @@ struct GroupInfo
         obj[Field::OWNER_ID] = static_cast<double>(owner_id);
         obj[Field::GROUP_NAME] = name;
         obj[Field::MEMBER_COUNT] = member_count;
+        obj[Field::PROFILE_VERSION] = profile_version;
         return obj;
     }
 
@@ -1066,6 +1064,7 @@ struct GroupInfo
         g.owner_id = static_cast<qint64>(obj[Field::OWNER_ID].toDouble());
         g.name = obj[Field::GROUP_NAME].toString();
         g.member_count = obj[Field::MEMBER_COUNT].toInt();
+        g.profile_version = obj[Field::PROFILE_VERSION].toInt();
         return g;
     }
 };
@@ -1172,6 +1171,7 @@ struct GroupMemberListResult
     qint64  group_id = 0;
     QString group_name;
     qint64  owner_id = 0;
+    int     profile_version = 0;
     QList<GroupMemberInfo> members;
 
     QJsonObject toJson() const
@@ -1182,6 +1182,7 @@ struct GroupMemberListResult
         obj[Field::GROUP_ID] = static_cast<double>(group_id);
         obj[Field::GROUP_NAME] = group_name;
         obj[Field::OWNER_ID] = static_cast<double>(owner_id);
+        obj[Field::PROFILE_VERSION] = profile_version;
         QJsonArray arr;
         for (const auto &m : members)
             arr.append(m.toJson());
@@ -1202,6 +1203,7 @@ struct GroupMemberListResult
         r.group_id = static_cast<qint64>(obj[Field::GROUP_ID].toDouble());
         r.group_name = obj[Field::GROUP_NAME].toString();
         r.owner_id = static_cast<qint64>(obj[Field::OWNER_ID].toDouble());
+        r.profile_version = obj[Field::PROFILE_VERSION].toInt();
 
         for (const QJsonValue &v : obj[Field::MEMBERS].toArray())
         {
@@ -1434,13 +1436,12 @@ struct GroupChatPush
     qint64  group_id = 0;
     qint64  msg_id = 0;
     qint64  from_id = 0;
-    QString from_account;
-    QString from_nickname;
     QString text;
     int     kind = 0;           // 0=文本 1=图片（text 是 base64） 2=文件（text 是 file_id）
     QString file_name;
     qint64  file_size = 0;
     qint64  ts = 0;
+    QString request_id;         // 发送者自己的 request_id，用于把“发送中”改成“已发送”
 
     QJsonObject toJson() const
     {
@@ -1448,13 +1449,12 @@ struct GroupChatPush
         obj[Field::GROUP_ID] = static_cast<double>(group_id);
         obj[Field::MSG_ID] = static_cast<double>(msg_id);
         obj[Field::FROM_ID] = static_cast<double>(from_id);
-        obj[Field::ACCOUNT] = from_account;
-        obj[Field::NICKNAME] = from_nickname;
         obj[Field::TEXT] = text;
         obj[Field::KIND] = kind;
         obj[Field::FILE_NAME] = file_name;
         obj[Field::FILE_SIZE] = static_cast<double>(file_size);
         obj[Field::TS] = static_cast<double>(ts);
+        obj[Field::REQUEST_ID] = request_id;
         return obj;
     }
 
@@ -1471,13 +1471,12 @@ struct GroupChatPush
         p.group_id = static_cast<qint64>(obj[Field::GROUP_ID].toDouble());
         p.msg_id = static_cast<qint64>(obj[Field::MSG_ID].toDouble());
         p.from_id = static_cast<qint64>(obj[Field::FROM_ID].toDouble());
-        p.from_account = obj[Field::ACCOUNT].toString();
-        p.from_nickname = obj[Field::NICKNAME].toString();
         p.text = obj[Field::TEXT].toString();
         p.kind = obj[Field::KIND].toInt();
         p.file_name = obj[Field::FILE_NAME].toString();
         p.file_size = static_cast<qint64>(obj[Field::FILE_SIZE].toDouble());
         p.ts = static_cast<qint64>(obj[Field::TS].toDouble());
+        p.request_id = obj[Field::REQUEST_ID].toString();
         return p;
     }
 };

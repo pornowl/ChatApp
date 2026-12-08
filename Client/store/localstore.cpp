@@ -1,8 +1,12 @@
 #include "localstore.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QSqlError>
@@ -29,39 +33,26 @@ LocalStore::~LocalStore()
     close();
 }
 
-QString LocalStore::filePath(qint64 user_id) const
+QString LocalStore::filePath(qint64 uid) const
 {
-    // 每个用户一个库，换账号不会串消息
-    return dataDir() + QStringLiteral("/chat_%1.db").arg(user_id);
+    // 每个 uid 一个账号目录；账号改名不影响目录
+    return dataDir() + QStringLiteral("/accounts/%1/account.db").arg(uid);
 }
 
-bool LocalStore::open(qint64 user_id)
+bool LocalStore::open(qint64 uid)
 {
     if (m_open)
         close();
 
+    QDir().mkpath(dataDir() + QStringLiteral("/accounts/%1").arg(uid));
+
     // 连接名带上实例地址：同一个用户偶尔有两个窗口（比如测试里重建）时不会互相顶掉
     m_connectionName = QStringLiteral("localstore_%1_%2")
-                           .arg(user_id)
+                           .arg(uid)
                            .arg(reinterpret_cast<quintptr>(this), 0, 16);
 
-    // 老版本把库放在 exe 旁边：搬到 AppData 一次，别丢历史
-    {
-        const QString new_path = filePath(user_id);
-        const QString old_path = QCoreApplication::applicationDirPath()
-                                 + QStringLiteral("/chat_%1.db").arg(user_id);
-
-        if (!QFile::exists(new_path) && QFile::exists(old_path))
-        {
-            if (QFile::rename(old_path, new_path))
-                qInfo() << "本地消息库已迁移到" << new_path;
-            else if (QFile::copy(old_path, new_path))
-                QFile::remove(old_path);
-        }
-    }
-
     QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_connectionName);
-    db.setDatabaseName(filePath(user_id));
+    db.setDatabaseName(filePath(uid));
 
     if (!db.open())
     {
@@ -73,7 +64,7 @@ bool LocalStore::open(qint64 user_id)
     // 表结构变了就直接换新库（旧库改名备份），不做 ALTER TABLE
     if (schemaIsOutdated(db))
     {
-        const QString old_path = filePath(user_id);
+        const QString old_path = filePath(uid);
         const QString backup = old_path + QStringLiteral(".bak");
 
         db.close();
@@ -96,6 +87,30 @@ bool LocalStore::open(qint64 user_id)
         return false;
     }
     return true;
+}
+
+bool LocalStore::saveAccountInfo(qint64 uid, const QString &account,
+                                 const QString &nickname, const QString &avatar)
+{
+    if (uid <= 0)
+        return false;
+
+    const QString dir = dataDir() + QStringLiteral("/accounts/%1").arg(uid);
+    QDir().mkpath(dir);
+
+    QJsonObject obj;
+    obj[QStringLiteral("schema_version")] = 1;
+    obj[QStringLiteral("uid")] = static_cast<double>(uid);
+    obj[QStringLiteral("account")] = account;
+    obj[QStringLiteral("nickname")] = nickname;
+    obj[QStringLiteral("avatar")] = avatar;
+    obj[QStringLiteral("updated_at")] = static_cast<double>(QDateTime::currentMSecsSinceEpoch());
+
+    QSaveFile file(dir + QStringLiteral("/account.json"));
+    if (!file.open(QIODevice::WriteOnly))
+        return false;
+    file.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    return file.commit();
 }
 
 bool LocalStore::schemaIsOutdated(QSqlDatabase &db) const
@@ -166,11 +181,42 @@ bool LocalStore::initSchema()
         "request_id TEXT,"
         "state     INTEGER NOT NULL DEFAULT 0,"
         "sender_name TEXT NOT NULL DEFAULT '',"
+        "sender_id INTEGER NOT NULL DEFAULT 0,"
+        "sender_avatar TEXT NOT NULL DEFAULT '',"
         "kind      INTEGER NOT NULL DEFAULT 0);";
     if (!q.exec(msgSql))
     {
         qCritical() << "创建 messages 表失败:" << q.lastError().text();
         return false;
+    }
+
+    // 旧本地库补列：保留历史消息，不做整库重建
+    {
+        QSqlQuery info(db);
+        bool has_sender_id = false;
+        bool has_sender_avatar = false;
+        if (info.exec(QStringLiteral("PRAGMA table_info(messages);")))
+        {
+            while (info.next())
+            {
+                const QString col = info.value(1).toString();
+                if (col == QStringLiteral("sender_id"))
+                    has_sender_id = true;
+                if (col == QStringLiteral("sender_avatar"))
+                    has_sender_avatar = true;
+            }
+        }
+
+        if (!has_sender_id
+            && !q.exec(QStringLiteral("ALTER TABLE messages ADD COLUMN sender_id INTEGER NOT NULL DEFAULT 0;")))
+        {
+            qWarning() << "补充 sender_id 列失败:" << q.lastError().text();
+        }
+        if (!has_sender_avatar
+            && !q.exec(QStringLiteral("ALTER TABLE messages ADD COLUMN sender_avatar TEXT NOT NULL DEFAULT '';")))
+        {
+            qWarning() << "补充 sender_avatar 列失败:" << q.lastError().text();
+        }
     }
 
     if (!q.exec("CREATE INDEX IF NOT EXISTS idx_local_peer ON messages(peer_type, peer_id, ts);"))
@@ -188,12 +234,68 @@ bool LocalStore::initSchema()
         return false;
     }
 
+    const QString profileSql =
+        "CREATE TABLE IF NOT EXISTS user_profiles("
+        "uid INTEGER PRIMARY KEY,"
+        "account TEXT NOT NULL DEFAULT '',"
+        "nickname TEXT NOT NULL DEFAULT '',"
+        "avatar TEXT NOT NULL DEFAULT '',"
+        "updated_at INTEGER NOT NULL DEFAULT 0);";
+    if (!q.exec(profileSql))
+    {
+        qCritical() << "创建 user_profiles 表失败:" << q.lastError().text();
+        return false;
+    }
+
+    const QString groupInfoSql =
+        "CREATE TABLE IF NOT EXISTS group_info("
+        "group_id INTEGER PRIMARY KEY,"
+        "name TEXT NOT NULL DEFAULT '',"
+        "owner_id INTEGER NOT NULL DEFAULT 0,"
+        "member_count INTEGER NOT NULL DEFAULT 0,"
+        "profile_version INTEGER NOT NULL DEFAULT 0,"
+        "updated_at INTEGER NOT NULL DEFAULT 0);";
+    if (!q.exec(groupInfoSql))
+    {
+        qCritical() << "创建 group_info 表失败:" << q.lastError().text();
+        return false;
+    }
+
+    const QString memberSql =
+        "CREATE TABLE IF NOT EXISTS group_member_profiles("
+        "group_id INTEGER NOT NULL,"
+        "user_id  INTEGER NOT NULL,"
+        "account  TEXT NOT NULL DEFAULT '',"
+        "nickname TEXT NOT NULL DEFAULT '',"
+        "avatar   TEXT NOT NULL DEFAULT '',"
+        "group_nickname TEXT NOT NULL DEFAULT '',"
+        "is_owner INTEGER NOT NULL DEFAULT 0,"
+        "active   INTEGER NOT NULL DEFAULT 1,"
+        "PRIMARY KEY(group_id, user_id));";
+    if (!q.exec(memberSql))
+    {
+        qCritical() << "创建 group_member_profiles 表失败:" << q.lastError().text();
+        return false;
+    }
+
+    const QString metaSql =
+        "CREATE TABLE IF NOT EXISTS group_profile_meta("
+        "group_id INTEGER PRIMARY KEY,"
+        "version  INTEGER NOT NULL DEFAULT 0);";
+    if (!q.exec(metaSql))
+    {
+        qCritical() << "创建 group_profile_meta 表失败:" << q.lastError().text();
+        return false;
+    }
+
     return true;
 }
 
 bool LocalStore::saveMessage(int peer_type, qint64 peer_id, bool is_self,
                              const QString &body, qint64 ts, qint64 server_id,
-                             const QString &sender_name, int kind)
+                             const QString &sender_name, int kind,
+                             int state, qint64 sender_id,
+                             const QString &sender_avatar)
 {
     if (!m_open)
         return false;
@@ -208,32 +310,39 @@ bool LocalStore::saveMessage(int peer_type, qint64 peer_id, bool is_self,
     // 撞上 INSERT OR IGNORE 时整行会被静默丢掉，所以统一转成空串再绑
     const QString text  = body.isNull() ? QStringLiteral("") : body;
     const QString sname = sender_name.isNull() ? QStringLiteral("") : sender_name;
+    const QString savatar = sender_avatar.isNull() ? QStringLiteral("") : sender_avatar;
 
     QSqlQuery q(db);
     if (server_id > 0)
     {
         // 同一个 server_id 只入一次
-        q.prepare("INSERT OR IGNORE INTO messages(peer_type, peer_id, server_id, is_self, body, ts, sender_name, kind) "
-                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?);");
+        q.prepare("INSERT OR IGNORE INTO messages(peer_type, peer_id, server_id, is_self, body, ts, state, sender_name, sender_id, sender_avatar, kind) "
+                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
         q.addBindValue(peer_type);
         q.addBindValue(peer_id);
         q.addBindValue(server_id);
         q.addBindValue(is_self ? 1 : 0);
         q.addBindValue(text);
         q.addBindValue(ts);
+        q.addBindValue(state);
         q.addBindValue(sname);
+        q.addBindValue(sender_id);
+        q.addBindValue(savatar);
         q.addBindValue(kind);
     }
     else
     {
-        q.prepare("INSERT INTO messages(peer_type, peer_id, server_id, is_self, body, ts, sender_name, kind) "
-                  "VALUES (?, ?, NULL, ?, ?, ?, ?, ?);");
+        q.prepare("INSERT INTO messages(peer_type, peer_id, server_id, is_self, body, ts, state, sender_name, sender_id, sender_avatar, kind) "
+                  "VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?);");
         q.addBindValue(peer_type);
         q.addBindValue(peer_id);
         q.addBindValue(is_self ? 1 : 0);
         q.addBindValue(text);
         q.addBindValue(ts);
+        q.addBindValue(state);
         q.addBindValue(sname);
+        q.addBindValue(sender_id);
+        q.addBindValue(savatar);
         q.addBindValue(kind);
     }
 
@@ -321,7 +430,7 @@ QList<LocalMessage> LocalStore::messages(int peer_type, qint64 peer_id, int limi
 
     QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
     QSqlQuery q(db);
-    q.prepare("SELECT local_id, server_id, is_self, body, ts, request_id, state, sender_name, kind "
+    q.prepare("SELECT local_id, server_id, is_self, body, ts, request_id, state, sender_name, kind, sender_id, sender_avatar "
               "FROM messages WHERE peer_type = ? AND peer_id = ? "
               "ORDER BY ts ASC, local_id ASC LIMIT ?;");
     q.addBindValue(peer_type);
@@ -346,6 +455,8 @@ QList<LocalMessage> LocalStore::messages(int peer_type, qint64 peer_id, int limi
         m.state      = q.value(6).toInt();
         m.sender_name = q.value(7).toString();
         m.kind        = q.value(8).toInt();
+        m.sender_id   = q.value(9).toLongLong();
+        m.sender_avatar = q.value(10).toString();
         result.append(m);
     }
     return result;
@@ -440,15 +551,272 @@ bool LocalStore::markFailed(const QString &request_id)
     return true;
 }
 
-bool LocalStore::setState(qint64 server_id, int state)
+bool LocalStore::upsertUserProfiles(const QList<Protocol::FriendInfo> &friends)
+{
+    if (!m_open)
+        return false;
+
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    if (!db.isOpen())
+        return false;
+
+    if (!db.transaction())
+        return false;
+
+    QSqlQuery q(db);
+    q.prepare("INSERT INTO user_profiles(uid, account, nickname, avatar, updated_at) "
+              "VALUES (?, ?, ?, ?, ?) "
+              "ON CONFLICT(uid) DO UPDATE SET "
+              "account = excluded.account, nickname = excluded.nickname, "
+              "avatar = excluded.avatar, updated_at = excluded.updated_at;");
+
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (const Protocol::FriendInfo &f : friends)
+    {
+        q.addBindValue(f.id);
+        q.addBindValue(f.account);
+        q.addBindValue(f.nickname);
+        q.addBindValue(f.avatar);
+        q.addBindValue(now);
+        if (!q.exec())
+        {
+            qDebug() << "保存好友资料失败:" << q.lastError().text();
+            db.rollback();
+            return false;
+        }
+        q.finish();
+    }
+
+    return db.commit();
+}
+
+bool LocalStore::userProfile(qint64 uid, Protocol::FriendInfo &out) const
+{
+    if (!m_open || uid <= 0)
+        return false;
+
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    if (!db.isOpen())
+        return false;
+
+    QSqlQuery q(db);
+    q.prepare("SELECT account, nickname, avatar FROM user_profiles WHERE uid = ?;");
+    q.addBindValue(uid);
+    if (!q.exec() || !q.next())
+        return false;
+
+    out.id = uid;
+    out.account = q.value(0).toString();
+    out.nickname = q.value(1).toString();
+    out.avatar = q.value(2).toString();
+    return true;
+}
+
+bool LocalStore::upsertGroups(const QList<Protocol::GroupInfo> &groups)
+{
+    if (!m_open)
+        return false;
+
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    if (!db.isOpen())
+        return false;
+
+    if (!db.transaction())
+        return false;
+
+    QSqlQuery q(db);
+    q.prepare("INSERT INTO group_info(group_id, name, owner_id, member_count, profile_version, updated_at) "
+              "VALUES (?, ?, ?, ?, ?, ?) "
+              "ON CONFLICT(group_id) DO UPDATE SET "
+              "name = excluded.name, owner_id = excluded.owner_id, "
+              "member_count = excluded.member_count, profile_version = excluded.profile_version, "
+              "updated_at = excluded.updated_at;");
+
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (const Protocol::GroupInfo &g : groups)
+    {
+        q.addBindValue(g.group_id);
+        q.addBindValue(g.name);
+        q.addBindValue(g.owner_id);
+        q.addBindValue(g.member_count);
+        q.addBindValue(g.profile_version);
+        q.addBindValue(now);
+        if (!q.exec())
+        {
+            qDebug() << "保存群资料失败:" << q.lastError().text();
+            db.rollback();
+            return false;
+        }
+        q.finish();
+    }
+
+    return db.commit();
+}
+
+bool LocalStore::groupInfo(qint64 group_id, Protocol::GroupInfo &out) const
+{
+    if (!m_open || group_id <= 0)
+        return false;
+
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    if (!db.isOpen())
+        return false;
+
+    QSqlQuery q(db);
+    q.prepare("SELECT name, owner_id, member_count, profile_version "
+              "FROM group_info WHERE group_id = ?;");
+    q.addBindValue(group_id);
+    if (!q.exec() || !q.next())
+        return false;
+
+    out.group_id = group_id;
+    out.name = q.value(0).toString();
+    out.owner_id = q.value(1).toLongLong();
+    out.member_count = q.value(2).toInt();
+    out.profile_version = q.value(3).toInt();
+    return true;
+}
+
+bool LocalStore::updateGroupInfo(qint64 group_id, const QString &name, qint64 owner_id,
+                                 int member_count, int profile_version)
+{
+    Protocol::GroupInfo info;
+    info.group_id = group_id;
+    info.name = name;
+    info.owner_id = owner_id;
+    info.member_count = member_count;
+    info.profile_version = profile_version;
+    return upsertGroups({info});
+}
+
+bool LocalStore::replaceGroupProfiles(qint64 group_id, int version,
+                                      const QList<Protocol::GroupMemberInfo> &members)
+{
+    if (!m_open || group_id <= 0)
+        return false;
+
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    if (!db.isOpen())
+        return false;
+
+    {
+        QSqlQuery current(db);
+        current.prepare("SELECT version FROM group_profile_meta WHERE group_id = ?;");
+        current.addBindValue(group_id);
+        if (current.exec() && current.next() && current.value(0).toInt() > version)
+            return true;   // 旧快照，忽略
+    }
+
+    if (!db.transaction())
+        return false;
+
+    // 先标记非活跃，再 UPSERT 本次快照成员；退群成员保留供历史消息使用
+    QSqlQuery deactivate(db);
+    deactivate.prepare("UPDATE group_member_profiles SET active = 0 WHERE group_id = ?;");
+    deactivate.addBindValue(group_id);
+    if (!deactivate.exec())
+    {
+        db.rollback();
+        return false;
+    }
+
+    QSqlQuery upsert(db);
+    upsert.prepare(
+        "INSERT INTO group_member_profiles"
+        "(group_id, user_id, account, nickname, avatar, group_nickname, is_owner, active) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, 1) "
+        "ON CONFLICT(group_id, user_id) DO UPDATE SET "
+        "account = excluded.account, nickname = excluded.nickname, avatar = excluded.avatar, "
+        "group_nickname = excluded.group_nickname, is_owner = excluded.is_owner, active = 1;");
+
+    for (const Protocol::GroupMemberInfo &m : members)
+    {
+        upsert.addBindValue(group_id);
+        upsert.addBindValue(m.user_id);
+        upsert.addBindValue(m.account);
+        upsert.addBindValue(m.nickname);
+        upsert.addBindValue(m.avatar);
+        upsert.addBindValue(m.group_nickname);
+        upsert.addBindValue(m.is_owner ? 1 : 0);
+        if (!upsert.exec())
+        {
+            qDebug() << "保存群成员资料失败:" << upsert.lastError().text();
+            db.rollback();
+            return false;
+        }
+        upsert.finish();
+    }
+
+    QSqlQuery meta(db);
+    meta.prepare("INSERT INTO group_profile_meta(group_id, version) VALUES (?, ?) "
+                 "ON CONFLICT(group_id) DO UPDATE SET version = excluded.version;");
+    meta.addBindValue(group_id);
+    meta.addBindValue(version);
+    if (!meta.exec())
+    {
+        qDebug() << "保存群资料版本失败:" << meta.lastError().text();
+        db.rollback();
+        return false;
+    }
+
+    return db.commit();
+}
+
+bool LocalStore::groupMemberProfile(qint64 group_id, qint64 user_id,
+                                    Protocol::GroupMemberInfo &out) const
+{
+    if (!m_open || group_id <= 0 || user_id <= 0)
+        return false;
+
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    if (!db.isOpen())
+        return false;
+
+    QSqlQuery q(db);
+    q.prepare("SELECT account, nickname, avatar, group_nickname, is_owner "
+              "FROM group_member_profiles WHERE group_id = ? AND user_id = ?;");
+    q.addBindValue(group_id);
+    q.addBindValue(user_id);
+    if (!q.exec() || !q.next())
+        return false;
+
+    out.user_id = user_id;
+    out.account = q.value(0).toString();
+    out.nickname = q.value(1).toString();
+    out.avatar = q.value(2).toString();
+    out.group_nickname = q.value(3).toString();
+    out.is_owner = q.value(4).toInt() != 0;
+    return true;
+}
+
+int LocalStore::groupProfileVersion(qint64 group_id) const
+{
+    if (!m_open || group_id <= 0)
+        return 0;
+
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    if (!db.isOpen())
+        return 0;
+
+    QSqlQuery q(db);
+    q.prepare("SELECT version FROM group_profile_meta WHERE group_id = ?;");
+    q.addBindValue(group_id);
+    if (q.exec() && q.next())
+        return q.value(0).toInt();
+    return 0;
+}
+
+bool LocalStore::setState(int peer_type, qint64 server_id, int state)
 {
     if (!m_open || server_id <= 0)
         return false;
 
     QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
     QSqlQuery q(db);
-    q.prepare("UPDATE messages SET state = ? WHERE server_id = ? AND state < ?;");
+    q.prepare("UPDATE messages SET state = ? "
+              "WHERE peer_type = ? AND server_id = ? AND state < ?;");
     q.addBindValue(state);
+    q.addBindValue(peer_type);
     q.addBindValue(server_id);
     q.addBindValue(state);
     if (!q.exec())

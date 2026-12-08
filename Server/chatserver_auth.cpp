@@ -446,7 +446,7 @@ void ChatServer::handleLoginMsg(QTcpSocket *sc, const Protocol::MessageData &msg
 
             m_rate_limiter.resetAccount(account);
             res.ok = true;
-            res.user_id = user_id;
+            res.uid = user_id;
             res.nickname = nickname;
             res.avatar = avatar;
             res.token = token;
@@ -498,7 +498,7 @@ void ChatServer::handleTokenLogin(QTcpSocket *sc, const Protocol::LoginRequest &
     const QString account = q.value(0).toString();
 
     res.ok = true;
-    res.user_id = user_id;
+    res.uid = user_id;
     res.nickname = q.value(1).toString();
     res.avatar = q.value(2).toString();
     res.token = new_token;
@@ -521,13 +521,13 @@ void ChatServer::finishLogin(QTcpSocket *sc, const Protocol::LoginResponse &res,
                              const QString &request_id, const QString &account)
 {
     ClientInfo &client = m_clients[sc];
-    client.m_user_id = res.user_id;
+    client.m_user_id = res.uid;
     client.m_account = account;
     client.m_nickname = res.nickname;
     client.m_auth_pending = false;
 
     // 同一账号重复登录：踢掉旧连接（单端登录策略）
-    if (QTcpSocket *old = m_socket_by_user.value(res.user_id, nullptr))
+    if (QTcpSocket *old = m_socket_by_user.value(res.uid, nullptr))
     {
         if (old != sc)
         {
@@ -535,16 +535,16 @@ void ChatServer::finishLogin(QTcpSocket *sc, const Protocol::LoginResponse &res,
             old->disconnectFromHost();
         }
     }
-    m_socket_by_user[res.user_id] = sc;
+    m_socket_by_user[res.uid] = sc;
 
     // 登录响应先发，再补发离线消息：客户端收到登录响应后才会建主窗口
     sendLoginResponse(sc, request_id, res);
 
-    if (res.ok && res.user_id > 0)
+    if (res.ok && res.uid > 0)
     {
-        deliverOfflineMessages(sc, res.user_id);
-        deliverOfflineGroupMessages(sc, res.user_id);
-        deliverPendingFriendRequests(sc, res.user_id);
-        deliverPendingGroupRequests(sc, res.user_id);
+        deliverOfflineMessages(sc, res.uid);
+        deliverOfflineGroupMessages(sc, res.uid);
+        deliverPendingFriendRequests(sc, res.uid);
+        deliverPendingGroupRequests(sc, res.uid);
     }
 }

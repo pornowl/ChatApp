@@ -137,6 +137,7 @@ private:
     QHash<qint64, Protocol::GroupListResponse> buildGroupLists(const QList<qint64> &user_ids);
     QList<qint64> groupMemberIds(qint64 group_id) const;
     void sendGroupMemberList(QTcpSocket *sc, qint64 group_id);
+    void bumpGroupProfileVersion(qint64 group_id);
     void pushGroupMemberList(qint64 group_id);
     void pushGroupListToMembers(qint64 group_id);
     void pushGroupRename(qint64 group_id, const QString &name);

@@ -82,6 +82,7 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
     {
         showConnectionBanner(QStringLiteral("已恢复连接"), QStringLiteral("#d1e7dd"));
         // 断线期间好友/群可能变化，重连后重新拉取
+        m_group_profiles_synced = false;
         m_sc->sendMessage(Protocol::MessageType::Friend_list, {});
         m_sc->sendMessage(Protocol::MessageType::Group_list, {});
         QTimer::singleShot(2000, this, [this]()
@@ -161,7 +162,7 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
     ui->btnAvatar->setText(QString());
     ui->btnAvatar->setIcon(Avatar::icon(m_my_info.avatar, 48, m_my_info.nickname));
     ui->btnAvatar->setIconSize(QSize(48, 48));
-    m_avatar_by_user.insert(m_my_info.user_id, m_my_info.avatar);
+    m_avatar_by_user.insert(m_my_info.uid, m_my_info.avatar);
 
     connect(ui->scrollMsgs->verticalScrollBar(), &QScrollBar::rangeChanged,
             this, [this](int, int max)
@@ -184,10 +185,14 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
     ensureRequestEntry();
     ensureGroupRequestEntry();
 
-    if (!m_store.open(m_my_info.user_id))
+    if (!m_store.open(m_my_info.uid))
         qDebug() << "本地消息库不可用，本次会话不保存历史";
     else
+    {
+        m_store.saveAccountInfo(m_my_info.uid, m_my_info.account,
+                                m_my_info.nickname, m_my_info.avatar);
         rebuildConversationsFromStore();
+    }
 
     m_sc->sendMessage(Protocol::MessageType::Friend_list, {});
     m_sc->sendMessage(Protocol::MessageType::Group_list, {});
@@ -203,6 +208,18 @@ void MainWindow::rebuildConversationsFromStore()
         const auto type = static_cast<ContactType>(c.peer_type);
 
         QString name = c.peer_name;
+        if (type == ContactType::Group)
+        {
+            Protocol::GroupInfo g;
+            if (m_store.groupInfo(c.peer_id, g) && !g.name.isEmpty())
+                name = g.name;
+        }
+        else
+        {
+            Protocol::FriendInfo p;
+            if (m_store.userProfile(c.peer_id, p))
+                name = p.nickname.isEmpty() ? p.account : p.nickname;
+        }
         if (name.isEmpty())
             name = QStringLiteral("用户 #%1").arg(c.peer_id);
 
@@ -241,7 +258,7 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
             break;
         }
 
-        if (push->from_id == m_my_info.user_id)
+        if (push->from_id == m_my_info.uid)
         {
             m_store.markSent(push->request_id, push->msg_id, push->ts);
             m_pending_sends.remove(push->request_id);
@@ -255,11 +272,13 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
             break;
         }
 
-        QString name = push->from_nickname;
-        if (name.isEmpty())
-            name = push->from_account;
-        if (name.isEmpty())
-            name = QStringLiteral("用户 #%1").arg(push->from_id);
+        Protocol::FriendInfo profile;
+        const bool cached = m_store.userProfile(push->from_id, profile);
+
+        QString name = cached
+                           ? (profile.nickname.isEmpty() ? profile.account : profile.nickname)
+                           : QStringLiteral("用户 #%1").arg(push->from_id);
+        QString avatar = cached ? profile.avatar : m_avatar_by_user.value(push->from_id);
 
         updateContactName(ContactType::Friend, push->from_id, name);
 
@@ -275,14 +294,15 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
 
         m_store.saveMessage(static_cast<int>(ContactType::Friend), push->from_id, false,
                             push->text, push->ts > 0 ? push->ts : ts.toMSecsSinceEpoch(),
-                            push->msg_id, QString(), push->kind);
+                            push->msg_id, name, push->kind, 0,
+                            push->from_id, avatar);
 
         const QString key = conversationKey(ContactType::Friend, push->from_id);
 
         TextBubble *bubble = nullptr;
         if (key == m_current_conv_key)
             bubble = addBubble(name, push->text, false, ts, StateNone,
-                               m_avatar_by_user.value(push->from_id), push->kind);
+                               avatar, push->kind, push->from_id);
         if (bubble && push->msg_id > 0)
             m_bubble_by_msg.insert(push->msg_id, bubble);
 
@@ -327,7 +347,7 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
             break;
         }
 
-        m_store.setState(st->msg_id, st->state);
+        m_store.setState(static_cast<int>(ContactType::Friend), st->msg_id, st->state);
         if (TextBubble *b = m_bubble_by_msg.value(st->msg_id, nullptr))
             b->setStatus(stateText(st->state));
         break;
@@ -502,11 +522,28 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         auto res = Protocol::GroupListResponse::fromJson(msg.data);
         if (!res)
             break;
+        if (m_store.isOpen())
+            m_store.upsertGroups(res->groups);
+
         rebuildGroupColumn(res->groups);
 
         // 成员数 / 群名可能变了；详情页开着就顺手刷新一下
         if (m_detail_group_id > 0)
             requestGroupDetail(m_detail_group_id);
+
+        // 登录/重连后预加载所有群的成员资料，供本地消息渲染使用
+        for (const Protocol::GroupInfo &g : res->groups)
+        {
+            const int local_version = m_store.groupProfileVersion(g.group_id);
+            const int server_version = g.profile_version;
+            if (!m_group_profiles_synced
+                || local_version <= 0
+                || (server_version > 0 && local_version < server_version))
+            {
+                requestGroupProfile(g.group_id);
+            }
+        }
+        m_group_profiles_synced = true;
         break;
     }
     case Protocol::MessageType::Group_member_list_result:
@@ -517,15 +554,22 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
 
         if (!res->ok)
         {
+            m_group_profile_requests.remove(res->group_id);
             if (res->group_id == m_detail_group_id)
                 m_group_detail->showStatus(res->err, true);
             break;
         }
 
+        // 快照写本地：整群事务覆盖，退群成员保留 active=0 供历史消息使用
+        m_group_profile_requests.remove(res->group_id);
+        if (!m_store.replaceGroupProfiles(res->group_id, res->profile_version, res->members))
+            qWarning() << "保存群成员资料缓存失败 group =" << res->group_id;
+        m_group_profile_versions[res->group_id] = res->profile_version;
+
         // 顺手缓存头像和“我在本群的昵称”：群消息气泡、@ 展示都要用
         for (const auto &m : res->members)
         {
-            if (m.user_id == m_my_info.user_id)
+            if (m.user_id == m_my_info.uid)
                 m_my_group_nicknames[res->group_id] = m.group_nickname;
             if (!m.avatar.isEmpty())
                 m_avatar_by_user[m.user_id] = m.avatar;
@@ -534,6 +578,10 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         m_group_names[res->group_id] = res->group_name;
         m_group_owners[res->group_id] = res->owner_id;
         m_group_member_counts[res->group_id] = res->members.size();
+
+        if (m_store.isOpen())
+            m_store.updateGroupInfo(res->group_id, res->group_name, res->owner_id,
+                                    res->members.size(), res->profile_version);
 
         if (res->group_id == m_detail_group_id)
         {
@@ -546,6 +594,9 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
             m_group_detail->setMyNickname(m_my_group_nicknames.value(res->group_id,
                                                                      m_my_info.nickname));
         }
+
+        // 快照到达后刷新当前群已有气泡的昵称/头像
+        refreshGroupBubbles(res->group_id);
         break;
     }
     case Protocol::MessageType::Group_nickname_result:
@@ -756,36 +807,81 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         const qint64 gid = push->group_id;
         const QString key = conversationKey(ContactType::Group, gid);
         const QString group_name = m_group_names.value(gid, QStringLiteral("群 %1").arg(gid));
-        const bool is_self = (push->from_id == m_my_info.user_id);
+        const bool is_self = (push->from_id == m_my_info.uid);
         const QDateTime ts = push->ts > 0 ? QDateTime::fromMSecsSinceEpoch(push->ts)
                                           : QDateTime::currentDateTime();
-        // 群内昵称优先：服务端推来的 from_nickname 已经是“群内昵称”了
-        const QString my_group_nick = m_my_group_nicknames.value(gid);
-        const QString who = is_self
-                                ? (my_group_nick.isEmpty() ? m_my_info.nickname : my_group_nick)
-                                : (push->from_nickname.isEmpty() ? push->from_account
-                                                                 : push->from_nickname);
-        const QString avatar = is_self ? m_my_info.avatar : m_avatar_by_user.value(push->from_id);
+        // 群消息只带 from_id：昵称/头像优先从本地群成员缓存取
+        Protocol::GroupMemberInfo profile;
+        const bool has_profile = m_store.groupMemberProfile(gid, push->from_id, profile);
+
+        QString who;
+        QString avatar;
+        if (is_self)
+        {
+            if (has_profile && !profile.group_nickname.isEmpty())
+                m_my_group_nicknames[gid] = profile.group_nickname;
+            who = m_my_group_nicknames.value(gid);
+            if (who.isEmpty())
+                who = m_my_info.nickname;
+            avatar = m_my_info.avatar;
+        }
+        else if (has_profile)
+        {
+            who = profile.group_nickname.isEmpty() ? profile.nickname : profile.group_nickname;
+            if (who.isEmpty())
+                who = profile.account;
+            if (who.isEmpty())
+                who = QStringLiteral("用户 #%1").arg(push->from_id);
+            avatar = profile.avatar;
+        }
+        else
+        {
+            // 缓存缺失：先默认头像渲染，异步拉群成员快照；快照回来再刷新气泡
+            who = QStringLiteral("用户 #%1").arg(push->from_id);
+            requestGroupProfile(gid);
+        }
+
+        // 自己发的群消息：按 request_id 认领本地“发送中”气泡，不重复入库/加气泡
+        if (is_self && !push->request_id.isEmpty())
+        {
+            m_store.markSent(push->request_id, push->msg_id, push->ts);
+            m_pending_sends.remove(push->request_id);
+
+            if (TextBubble *b = m_bubble_by_request.take(push->request_id))
+                b->setStatus(stateText(static_cast<int>(Protocol::MessageState::Sent)));
+
+            ensureConversation(ContactType::Group, gid, group_name);
+            updateConversationPreview(key, previewText(push->text, push->kind), ts.toString("HH:mm"));
+            if (key == m_current_conv_key)
+                setUnread(key, 0);
+            break;
+        }
 
         if (push->msg_id > 0 &&
             m_store.hasServerMessage(static_cast<int>(ContactType::Group), push->msg_id))
             break;
 
+        const int state = is_self ? static_cast<int>(Protocol::MessageState::Sent) : 0;
         m_store.saveMessage(static_cast<int>(ContactType::Group), gid, is_self,
-                            push->text, push->ts, push->msg_id, who, push->kind);
+                            push->text, push->ts, push->msg_id, who, push->kind,
+                            state, push->from_id, avatar);
 
         TextBubble *bubble = nullptr;
         if (key == m_current_conv_key)
-            bubble = addBubble(who, push->text, is_self, ts, StateNone, avatar, push->kind);
-        if (bubble && push->msg_id > 0)
-            m_bubble_by_msg.insert(push->msg_id, bubble);
+            bubble = addBubble(who, push->text, is_self, ts,
+                               is_self ? static_cast<int>(Protocol::MessageState::Sent)
+                                       : StateNone,
+                               avatar, push->kind, push->from_id);
+        // 群消息不放进 m_bubble_by_msg：单聊 msg_id 和群聊 msg_id 是两张表，
+        // 撞号后单聊的“已送达/已读”会串到群气泡上。
+        Q_UNUSED(bubble);
 
         ensureConversation(ContactType::Group, gid, group_name);
         updateConversationPreview(key, previewText(push->text, push->kind), ts.toString("HH:mm"));
 
         if (key == m_current_conv_key)
             setUnread(key, 0);
-        else
+        else if (!is_self)
             setUnread(key, m_unread.value(key) + 1);
         break;
     }
@@ -797,13 +893,14 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
 // ---------------------------------------------------------------- 消息气泡
 TextBubble *MainWindow::addBubble(const QString &from, const QString &text,
                                   bool is_self, const QDateTime &time, int state,
-                                  const QString &avatar, int kind)
+                                  const QString &avatar, int kind, qint64 sender_id)
 {
     const int maxw = qMax(120, ui->scrollMsgs->viewport()->width() * 2 / 3);
 
     auto *bubble = new TextBubble;
     bubble->setMessage(from, text, time, is_self, maxw, kind);
     bubble->setAvatar(avatar, from);
+    bubble->setSenderId(sender_id);
     connect(bubble, &TextBubble::fileClicked, this,
             [this](const QString &id, const QString &name) { startDownload(id, name); });
     if (state != StateNone)
@@ -825,6 +922,109 @@ void MainWindow::reportMessageState(qint64 msg_id, Protocol::MessageState state)
     m_sc->sendMessage(Protocol::MessageType::Message_status, st.toJson());
 }
 
+void MainWindow::trackPendingSend(const QString &request_id, TextBubble *bubble)
+{
+    if (request_id.isEmpty())
+        return;
+
+    if (bubble)
+        m_bubble_by_request.insert(request_id, bubble);
+    m_pending_sends.insert(request_id);
+
+    QTimer::singleShot(SendTimeoutMs, this, [this, request_id]()
+    {
+        if (!m_pending_sends.remove(request_id))
+            return;
+
+        qDebug() << "发送超时，标记失败 request_id =" << request_id;
+        m_store.markFailed(request_id);
+        if (TextBubble *b = m_bubble_by_request.value(request_id, nullptr))
+        {
+            b->setStatus(stateText(-1));
+            m_bubble_by_request.remove(request_id);
+        }
+    });
+}
+
+void MainWindow::requestGroupProfile(qint64 group_id)
+{
+    if (group_id <= 0 || m_group_profile_requests.contains(group_id))
+        return;
+
+    Protocol::GroupMemberListRequest req;
+    req.group_id = group_id;
+    if (m_sc->sendMessage(Protocol::MessageType::Group_member_list, req.toJson()).isEmpty())
+        return;
+
+    m_group_profile_requests.insert(group_id);
+
+    // 超时不阻塞渲染：气泡已经用默认头像显示，这里只结束请求状态
+    QTimer::singleShot(ProfileTimeoutMs, this, [this, group_id]()
+    {
+        if (m_group_profile_requests.remove(group_id))
+            qDebug() << "群成员资料请求超时，先使用默认头像 group =" << group_id;
+    });
+}
+
+void MainWindow::refreshGroupBubbles(qint64 group_id)
+{
+    if (m_current_peer_type != ContactType::Group || m_current_peer_id != group_id)
+        return;
+
+    for (int i = 0; i < ui->verticalLayout_4->count(); ++i)
+    {
+        QLayoutItem *item = ui->verticalLayout_4->itemAt(i);
+        auto *bubble = item ? qobject_cast<TextBubble *>(item->widget()) : nullptr;
+        if (!bubble || bubble->senderId() <= 0)
+            continue;
+
+        const qint64 user_id = bubble->senderId();
+        Protocol::GroupMemberInfo profile;
+        QString name;
+        QString avatar;
+
+        if (user_id == m_my_info.uid)
+        {
+            name = m_my_group_nicknames.value(group_id);
+            if (name.isEmpty())
+                name = m_my_info.nickname;
+            avatar = m_my_info.avatar;
+        }
+        else if (m_store.groupMemberProfile(group_id, user_id, profile))
+        {
+            name = profile.group_nickname.isEmpty() ? profile.nickname : profile.group_nickname;
+            if (name.isEmpty())
+                name = profile.account;
+            avatar = profile.avatar;
+        }
+        else
+        {
+            continue;
+        }
+
+        bubble->setSenderProfile(name, avatar);
+    }
+}
+
+void MainWindow::refreshFriendBubbles(qint64 uid)
+{
+    if (m_current_peer_type != ContactType::Friend || m_current_peer_id != uid)
+        return;
+
+    Protocol::FriendInfo profile;
+    if (!m_store.userProfile(uid, profile))
+        return;
+
+    const QString name = profile.nickname.isEmpty() ? profile.account : profile.nickname;
+    for (int i = 0; i < ui->verticalLayout_4->count(); ++i)
+    {
+        QLayoutItem *item = ui->verticalLayout_4->itemAt(i);
+        auto *bubble = item ? qobject_cast<TextBubble *>(item->widget()) : nullptr;
+        if (bubble && bubble->senderId() == uid)
+            bubble->setSenderProfile(name, profile.avatar);
+    }
+}
+
 void MainWindow::clearBubble()
 {
     m_bubble_by_request.clear();
@@ -843,6 +1043,13 @@ void MainWindow::clearBubble()
 
 void MainWindow::rebuildFriendList(const QList<Protocol::FriendInfo> &friends)
 {
+    if (m_store.isOpen())
+    {
+        m_store.upsertUserProfiles(friends);
+        if (m_current_peer_type == ContactType::Friend && m_current_peer_id > 0)
+            refreshFriendBubbles(m_current_peer_id);
+    }
+
     ui->listFriends->clear();
     ensureRequestEntry();
 
@@ -854,7 +1061,7 @@ void MainWindow::rebuildFriendList(const QList<Protocol::FriendInfo> &friends)
     QSet<qint64> current;
     for (const auto &f : friends)
     {
-        // if (f.id == m_my_info.user_id) continue;
+        // if (f.id == m_my_info.uid) continue;
 
         current.insert(f.id);
         m_avatar_by_user.insert(f.id, f.avatar);
@@ -1011,16 +1218,35 @@ QListWidgetItem *MainWindow::ensureConversation(ContactType type, qint64 id, con
         m_conversations.remove(key);
     }
 
+    QString display_title = title;
+    QString avatar_name = m_avatar_by_user.value(id);
+
+    if (type == ContactType::Friend)
+    {
+        Protocol::FriendInfo p;
+        if (m_store.userProfile(id, p))
+        {
+            display_title = p.nickname.isEmpty() ? p.account : p.nickname;
+            avatar_name = p.avatar;
+        }
+    }
+    else
+    {
+        Protocol::GroupInfo g;
+        if (m_store.groupInfo(id, g) && !g.name.isEmpty())
+            display_title = g.name;
+    }
+
     auto *item = new QListWidgetItem;
     item->setData(RoleId, id);
     item->setData(RoleType, static_cast<int>(type));
-    item->setData(RoleName, title);
+    item->setData(RoleName, display_title);
     item->setSizeHint(QSize(0, 64));
-    item->setToolTip(title);
+    item->setToolTip(display_title);
 
     auto *widget = new ChatItem;
-    widget->updateInfo(title, QStringLiteral("暂无消息"), QString());
-    widget->setAvatar(m_avatar_by_user.value(id), title);
+    widget->updateInfo(display_title, QStringLiteral("暂无消息"), QString());
+    widget->setAvatar(avatar_name, display_title);
     widget->setAttribute(Qt::WA_TransparentForMouseEvents, true);
 
     ui->listChats->insertItem(0, item);
@@ -1076,30 +1302,77 @@ void MainWindow::openConversation(ContactType type, qint64 id, const QString &ti
     clearBubble();  // 清空消息气泡
     m_stick_to_bottom = true;
 
-    // 顺手拉一次群成员：主要是拿“我在本群的昵称”，群消息气泡上要显示
+    // 群聊：本地缓存版本落后或没有缓存时拉一次成员快照
     if (type == ContactType::Group)
     {
-        Protocol::GroupMemberListRequest req;
-        req.group_id = id;
-        m_sc->sendMessage(Protocol::MessageType::Group_member_list, req.toJson());
+        Protocol::GroupMemberInfo self_profile;
+        if (m_store.groupMemberProfile(id, m_my_info.uid, self_profile)
+            && !self_profile.group_nickname.isEmpty())
+        {
+            m_my_group_nicknames[id] = self_profile.group_nickname;
+        }
+
+        const int local_version = m_store.groupProfileVersion(id);
+        const int server_version = m_group_profile_versions.value(id, 0);
+        if (local_version <= 0 || (server_version > 0 && local_version < server_version))
+            requestGroupProfile(id);
     }
 
     if (m_store.isOpen())
     {
+        const bool is_group = (type == ContactType::Group);
         const QList<LocalMessage> history = m_store.messages(static_cast<int>(type), id);
         for (const LocalMessage &m : history)
         {
             QString who = m.is_self ? m_my_info.nickname : m.sender_name;
+            QString avatar = m.is_self ? m_my_info.avatar : m.sender_avatar;
+
+            Protocol::GroupMemberInfo profile;
+            Protocol::FriendInfo friend_profile;
+            if (is_group)
+            {
+                if (m.is_self)
+                {
+                    who = m_my_group_nicknames.value(id);
+                    if (who.isEmpty())
+                        who = m_my_info.nickname;
+                }
+                else if (m.sender_id > 0
+                         && m_store.groupMemberProfile(id, m.sender_id, profile))
+                {
+                    who = profile.group_nickname.isEmpty() ? profile.nickname : profile.group_nickname;
+                    if (who.isEmpty())
+                        who = profile.account;
+                    avatar = profile.avatar;
+                }
+            }
+            else if (!m.is_self && m.sender_id > 0
+                     && m_store.userProfile(m.sender_id, friend_profile))
+            {
+                who = friend_profile.nickname.isEmpty() ? friend_profile.account
+                                                         : friend_profile.nickname;
+                avatar = friend_profile.avatar;
+            }
+
             if (who.isEmpty())
                 who = title;
 
+            // 群聊自己发的消息只允许“发送中/已发送/发送失败”，
+            // 服务端确认过（server_id > 0）就显示已发送，不显示单聊的已送达/已读。
+            int display_state = m.state;
+            if (m.is_self && is_group)
+                display_state = (m.state < 0) ? -1 : (m.server_id > 0 ? 1 : 0);
+
+            if (avatar.isEmpty())
+                avatar = m_avatar_by_user.value(m.sender_id > 0 ? m.sender_id : id);
+
             TextBubble *bubble = addBubble(who, m.body,
                                            m.is_self, QDateTime::fromMSecsSinceEpoch(m.ts),
-                                           m.is_self ? m.state : StateNone,
-                                           m.is_self ? m_my_info.avatar
-                                                     : m_avatar_by_user.value(id),
-                                           m.kind);
-            if (bubble && m.server_id > 0)
+                                           m.is_self ? display_state : StateNone,
+                                           avatar, m.kind,
+                                           m.sender_id > 0 ? m.sender_id
+                                                           : (m.is_self ? m_my_info.uid : 0));
+            if (bubble && m.server_id > 0 && !is_group)
                 m_bubble_by_msg.insert(m.server_id, bubble);
 
 
@@ -1121,7 +1394,8 @@ void MainWindow::openConversation(ContactType type, qint64 id, const QString &ti
                     }
                 }
             }
-            if (!m.is_self && m.server_id > 0 && m.state < int(Protocol::MessageState::Read))
+            if (!m.is_self && !is_group && m.server_id > 0
+                && m.state < int(Protocol::MessageState::Read))
                 reportMessageState(m.server_id, Protocol::MessageState::Read);
         }
     }
@@ -1363,11 +1637,36 @@ void MainWindow::sendMessageBody(const QString &body, int kind)
     {
         qDebug() << "[send] group msg -> group" << m_current_peer_id
                  << " session_type=" << int(m_current_session_type);
+
+        m_stick_to_bottom = true;
+        const QDateTime now = QDateTime::currentDateTime();
+        const qint64 gid = m_current_peer_id;
+        const qint64 ts = now.toMSecsSinceEpoch();
+
         Protocol::GroupChatRequest req;
-        req.group_id = m_current_peer_id;
+        req.group_id = gid;
         req.text = body;
         req.kind = kind;
-        m_sc->sendMessage(Protocol::MessageType::Group_chat, req.toJson());
+        const QString request_id = m_sc->sendMessage(Protocol::MessageType::Group_chat, req.toJson());
+
+        const int peer_type = static_cast<int>(ContactType::Group);
+        if (request_id.isEmpty())
+        {
+            m_store.saveOutgoing(peer_type, gid, body, ts, QString(), -1, kind);
+            addBubble(m_my_info.nickname, body, true, now, -1, m_my_info.avatar, kind);
+            updateConversationPreview(m_current_conv_key, previewText(body, kind), now.toString("HH:mm"));
+            return;
+        }
+
+        m_store.saveOutgoing(peer_type, gid, body, ts, request_id, 0, kind);
+
+        const QString self_name = m_my_group_nicknames.value(gid).isEmpty()
+                                      ? m_my_info.nickname
+                                      : m_my_group_nicknames.value(gid);
+        TextBubble *bubble = addBubble(self_name, body, true, now, 0, m_my_info.avatar, kind,
+                                       m_my_info.uid);
+        trackPendingSend(request_id, bubble);
+        updateConversationPreview(m_current_conv_key, previewText(body, kind), now.toString("HH:mm"));
         return;
     }
 
@@ -1376,7 +1675,7 @@ void MainWindow::sendMessageBody(const QString &body, int kind)
     const QDateTime now = QDateTime::currentDateTime();
     const int peer_type = static_cast<int>(m_current_peer_type);
 
-    if (m_current_peer_id == m_my_info.user_id)
+    if (m_current_peer_id == m_my_info.uid)
     {
         const qint64 ts = now.toMSecsSinceEpoch();
         const int read_state = static_cast<int>(Protocol::MessageState::Read);
@@ -1410,23 +1709,7 @@ void MainWindow::sendMessageBody(const QString &body, int kind)
     m_store.saveOutgoing(peer_type, m_current_peer_id, body, now.toMSecsSinceEpoch(), request_id, 0, kind);
 
     TextBubble *bubble = addBubble(m_my_info.nickname, body, true, now, 0, m_my_info.avatar, kind);
-    if (bubble)
-        m_bubble_by_request.insert(request_id, bubble);
-
-    m_pending_sends.insert(request_id);
-    QTimer::singleShot(SendTimeoutMs, this, [this, request_id]()
-    {
-        if (!m_pending_sends.remove(request_id))
-            return;
-
-        qDebug() << "发送超时，标记失败 request_id =" << request_id;
-        m_store.markFailed(request_id);
-        if (TextBubble *b = m_bubble_by_request.value(request_id, nullptr))
-        {
-            b->setStatus(stateText(-1));
-            m_bubble_by_request.remove(request_id);
-        }
-    });
+    trackPendingSend(request_id, bubble);
 
     updateConversationPreview(m_current_conv_key, previewText(body, kind), now.toString("HH:mm"));
 }
@@ -1693,6 +1976,7 @@ void MainWindow::rebuildGroupColumn(const QList<Protocol::GroupInfo> &groups)
         m_group_names.insert(g.group_id, g.name);
         m_group_owners[g.group_id] = g.owner_id;
         m_group_member_counts[g.group_id] = g.member_count;
+        m_group_profile_versions[g.group_id] = g.profile_version;
 
         if (m_conversations.contains(conversationKey(ContactType::Group, g.group_id)))
             updateContactName(ContactType::Group, g.group_id, g.name);
@@ -1899,7 +2183,7 @@ void MainWindow::openGroupDetail()
 
     // 先用群列表里的信息垫一下，成员列表到了再刷新
     const QString name = m_group_names.value(m_detail_group_id, ui->labelChatTitle->text());
-    m_group_detail->setGroup(m_detail_group_id, m_my_info.user_id);
+    m_group_detail->setGroup(m_detail_group_id, m_my_info.uid);
     m_group_detail->setGroupInfo(name, m_group_owners.value(m_detail_group_id),
                                  m_group_member_counts.value(m_detail_group_id));
     m_group_detail->setMyNickname(m_my_group_nicknames.value(m_detail_group_id,
@@ -2047,7 +2331,7 @@ void MainWindow::onMyNicknameSubmitted(const QString &nickname)
     for (auto it = m_group_members.constBegin(); it != m_group_members.constEnd(); ++it)
     {
         const Protocol::GroupMemberInfo &m = it.value();
-        if (m.user_id == m_my_info.user_id || m.group_nickname.isEmpty())
+        if (m.user_id == m_my_info.uid || m.group_nickname.isEmpty())
             continue;
 
         if (QString::compare(m.group_nickname, trimmed, Qt::CaseInsensitive) == 0)
@@ -2086,7 +2370,7 @@ void MainWindow::inviteFriendsToGroup()
     for (auto it = m_friends.constBegin(); it != m_friends.constEnd(); ++it)
     {
         const Protocol::FriendInfo &f = it.value();
-        if (f.id == m_my_info.user_id)
+        if (f.id == m_my_info.uid)
             continue;
         if (m_group_members.contains(f.id))
             continue;

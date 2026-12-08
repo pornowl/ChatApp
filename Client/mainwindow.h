@@ -52,6 +52,7 @@ public:
     static constexpr int ChatListWidth  = 220;
     static constexpr int ContactsWidth  = 280;
     static constexpr int SendTimeoutMs  = 5000;
+    static constexpr int ProfileTimeoutMs = 3000;
 
     // stackChat 的页：0=未选会话、1=聊天、2=群聊详情
     static constexpr int ChatPageIndex        = 1;
@@ -112,11 +113,16 @@ private:
     // bubbles
     TextBubble *addBubble(const QString &from, const QString &text, bool is_self,
                           const QDateTime &time, int state = StateNone,
-                          const QString &avatar = QString(), int kind = 0);
+                          const QString &avatar = QString(), int kind = 0,
+                          qint64 sender_id = 0);
     void clearBubble();
 
     // sending
     void sendMessageBody(const QString &body, int kind);
+    void trackPendingSend(const QString &request_id, TextBubble *bubble);
+    void requestGroupProfile(qint64 group_id);
+    void refreshGroupBubbles(qint64 group_id);
+    void refreshFriendBubbles(qint64 uid);
     QString previewText(const QString &body, int kind) const;
     void sendImage(QImage img);
 
@@ -183,6 +189,9 @@ private:
     QSet<qint64> m_known_friend_ids;
     bool         m_friend_list_loaded = false;
     QHash<qint64, QString> m_avatar_by_user;
+    QHash<qint64, int>      m_group_profile_versions;
+    QSet<qint64>            m_group_profile_requests;
+    bool                    m_group_profiles_synced = false;   // 本次登录是否已全量请求过群成员
 
     // groups
     QHash<qint64, QString> m_group_names;

@@ -277,6 +277,13 @@ void TextBubble::setAvatar(const QString &name, const QString &fallback_text)
     m_avatar->setPixmap(Avatar::pixmap(name, m_avatar->width(), fallback_text));
 }
 
+void TextBubble::setSenderProfile(const QString &name, const QString &avatar)
+{
+    if (m_name && !name.isEmpty())
+        m_name->setText(name);
+    setAvatar(avatar, name);
+}
+
 void TextBubble::refreshTimeLabel()
 {
     QString text = m_timeText;

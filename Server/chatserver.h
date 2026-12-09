@@ -7,6 +7,7 @@
 #include <QSslServer>
 #include <QTcpSocket>
 #include <QHash>
+#include <QSet>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QCoreApplication>
@@ -116,6 +117,10 @@ private:
     void handleFriendRequestReplyMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleFriendRequestListMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleFriendDeleteMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
+    void handleFriendSettingsMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
+    void handleFriendProfileMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
+    void handleProfileUpdateMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
+    void handleTypingMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
 
     // 登录时把待处理的申请补推给用户
     void deliverPendingFriendRequests(QTcpSocket *sc, qint64 user_id);
@@ -143,6 +148,9 @@ private:
     void pushGroupMemberList(qint64 group_id);
     void pushGroupListToMembers(qint64 group_id);
     void pushGroupRename(qint64 group_id, const QString &name);
+    void broadcastPresence(qint64 user_id, bool online);
+    void broadcastProfileUpdated(qint64 user_id);
+    QList<qint64> relatedUserIds(qint64 user_id) const;
     void deliverPendingGroupRequests(QTcpSocket *sc, qint64 user_id);
     void deliverOfflineGroupMessages(QTcpSocket *sc, qint64 user_id);
     bool isGroupMember(qint64 group_id, qint64 user_id) const;

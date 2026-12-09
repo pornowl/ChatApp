@@ -24,21 +24,24 @@ qt_add_executable(ChatClient
     store/localstore.h store/localstore.cpp
     avatar.h avatar.cpp
     resources.qrc
+    app.rc
     mainwindow.h mainwindow.cpp mainwindow.ui
     selfinfo.h
     chatitem.h chatitem.cpp chatitem.ui
     textbubble.h textbubble.cpp textbubble.ui
     groupdetail.h groupdetail.cpp
     frienddetail.h frienddetail.cpp
+    profiledialog.h profiledialog.cpp
+    windowtitlebar.h windowtitlebar.cpp
+    theme.h theme.cpp
+    windoweffects.h windoweffects.cpp
+    navicons.h navicons.cpp
+    contactmodel.h contactmodel.cpp
+    contactdelegate.h contactdelegate.cpp
+    addfrienddialog.h addfrienddialog.cpp
+    detailwindow.h detailwindow.cpp
+    plusbutton.h plusbutton.cpp
     ../Common/passwordhash.h
-
-    # ---- 以后逐步添加（按学习路线）----
-    # net/tcpclient.h      net/tcpclient.cpp        # Step1 协议层
-    # app/logging.h        app/logging.cpp
-    # app/logging.ui                                # Step2 登录窗口
-    # app/mainwindow.h     app/mainwindow.cpp
-    # app/mainwindow.ui                             # Step3 主窗口
-    # res/icons.qrc                                 # Step6 图标资源
 )
 
 target_link_libraries(ChatClient PRIVATE
@@ -49,8 +52,10 @@ target_link_libraries(ChatClient PRIVATE
     Qt6::Sql
 )
 
-# 学习阶段保留控制台窗口：qDebug() 输出直接可见，调试协议最方便。
-# 以后要发布“双击运行不弹黑框”的版本时，取消下面注释重新配置即可：
+if(WIN32)
+    target_link_libraries(ChatClient PRIVATE dwmapi)
+endif()
+
 set_target_properties(ChatClient PROPERTIES WIN32_EXECUTABLE TRUE)
 
 target_include_directories(ChatClient PRIVATE ${CMAKE_SOURCE_DIR}/Common)

@@ -26,8 +26,13 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMimeData>
+#include <QApplication>
 #include <QGuiApplication>
+#include <QScreen>
 #include <QKeyEvent>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QUrl>
 #include <QLabel>
 #include <QResizeEvent>
 #include <QPainter>
@@ -36,6 +41,30 @@
 #include "textbubble.h"
 #include "avatar.h"
 #include "groupdetail.h"
+#include "profiledialog.h"
+#include "windowtitlebar.h"
+#include "theme.h"
+#include "windoweffects.h"
+#include "navicons.h"
+#include "contactmodel.h"
+#include "contactdelegate.h"
+#include "addfrienddialog.h"
+#include "detailwindow.h"
+#include "plusbutton.h"
+
+#include <QEvent>
+#include <QListView>
+#include <QFrame>
+#include <QScrollArea>
+#include <QVBoxLayout>
+#include <QButtonGroup>
+
+#include <QShortcut>
+#include <QApplication>
+#include <QSizeGrip>
+#include <QTextEdit>
+#include <QMouseEvent>
+#include <QFile>
 
 static QString stateText(int state)
 {
@@ -61,9 +90,109 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
       QWidget(parent), ui(new Ui::MainWindow)
 {
     ui->setupUi(this);
+    setWindowFlag(Qt::FramelessWindowHint, true);
+    setWindowTitle(QStringLiteral("MyChat"));
+    setWindowIcon(QIcon(QStringLiteral(":/app.ico")));
+    setMinimumSize(900, 560);
+    resize(1100, 720);
+    if (QScreen *screen = QGuiApplication::primaryScreen())
+    {
+        const QRect avail = screen->availableGeometry();
+        move(avail.center() - rect().center());
+    }
+    ui->horizontalLayout_4->setContentsMargins(1, 37, 1, 1);
+
+    // “添加好友 / 创建群聊”统一收进搜索栏右侧的 + 菜单
+    auto *quick_add = new PlusButton(this);
+    quick_add->setObjectName(QStringLiteral("btnQuickAdd"));
+    quick_add->setToolTip(ui->btnQuickAdd->toolTip());
+    ui->horizontalLayout_search->replaceWidget(ui->btnQuickAdd, quick_add);
+    ui->btnQuickAdd->deleteLater();
+    ui->btnQuickAdd = quick_add;
+    connect(quick_add, &QPushButton::clicked, this, &MainWindow::on_btnQuickAdd_clicked);
+    ui->editSearch->setMaximumWidth(ChatListWidth - 36);
+    ui->btnCreateGroup->setVisible(false);
+
+    m_friend_model = new ContactModel(this);
+    m_group_model = new ContactModel(this);
+    ui->listFriends->setModel(m_friend_model);
+    ui->listGroups->setModel(m_group_model);
+    ui->listFriends->setItemDelegate(new ContactDelegate(ui->listFriends));
+    ui->listGroups->setItemDelegate(new ContactDelegate(ui->listGroups));
+    for (QListView *view : {ui->listFriends, ui->listGroups})
+    {
+        view->setUniformItemSizes(true);
+        view->setSelectionMode(QAbstractItemView::SingleSelection);
+        view->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        view->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        view->setSpacing(0);
+        view->setFrameShape(QFrame::NoFrame);
+    }
+    connect(ui->listFriends, &QListView::clicked, this, &MainWindow::on_listFriends_clicked);
+    connect(ui->listGroups, &QListView::clicked, this, &MainWindow::on_listGroups_clicked);
+
+    m_title_bar = new WindowTitleBar(QStringLiteral("MyChat"), this);
+    m_title_bar->setGeometry(1, 1, width() - 2, 36);
+    m_title_bar->setDark(AppTheme::instance().isDark());
+    m_title_bar->raise();
+    connect(m_title_bar, &WindowTitleBar::minimizeRequested, this, &QWidget::showMinimized);
+    connect(m_title_bar, &WindowTitleBar::maximizeRequested, this, [this]()
+    {
+        if (isMaximized())
+            showNormal();
+        else
+            showMaximized();
+        m_title_bar->setMaximized(isMaximized());
+    });
+    connect(m_title_bar, &WindowTitleBar::closeRequested, this, &QWidget::close);
+    connect(m_title_bar, &WindowTitleBar::themeToggleRequested, this, []
+    {
+        AppTheme::instance().toggle();
+    });
+    connect(&AppTheme::instance(), &AppTheme::modeChanged, this, [this](AppTheme::Mode mode)
+    {
+        m_title_bar->setDark(mode == AppTheme::Mode::Dark);
+        WindowEffects::apply(this, mode == AppTheme::Mode::Dark);
+    });
+
+    auto apply_search_theme = [this]()
+    {
+        const bool dark = AppTheme::instance().isDark();
+        ui->editSearch->setStyleSheet(dark
+            ? QStringLiteral("QLineEdit { background-color:#2b2d31; color:#e6e7ea;"
+                             " border:1px solid #4a4d55; border-radius:6px; padding:4px 8px; }")
+            : QStringLiteral("QLineEdit { background-color:#ffffff; color:#222222;"
+                             " border:1px solid #d9dde5; border-radius:6px; padding:4px 8px; }"));
+        QPalette p = ui->editSearch->palette();
+        p.setColor(QPalette::Base, dark ? QColor(0x2b, 0x2d, 0x31) : QColor(Qt::white));
+        p.setColor(QPalette::Text, dark ? QColor(0xe6, 0xe7, 0xea) : QColor(0x22, 0x22, 0x22));
+        ui->editSearch->setPalette(p);
+        ui->editSearch->setAutoFillBackground(true);
+    };
+    apply_search_theme();
+    connect(&AppTheme::instance(), &AppTheme::modeChanged, this, [apply_search_theme](AppTheme::Mode)
+    {
+        apply_search_theme();
+    });
+
+    setAcceptDrops(true);
     ui->verticalLayout_4->addStretch(1);
-    ui->listFriends->setIconSize(QSize(32, 32));
-    ui->listGroups->setIconSize(QSize(32, 32));
+
+    WindowEffects::apply(this, AppTheme::instance().isDark());
+
+    m_size_grip = new QSizeGrip(this);
+    m_size_grip->setFixedSize(18, 18);
+    m_size_grip->setCursor(Qt::SizeFDiagCursor);
+    m_size_grip->raise();
+    QTimer::singleShot(0, this, [this]()
+    {
+        if (!m_size_grip)
+            return;
+        m_size_grip->move(width() - 20, height() - 20);
+        m_size_grip->setVisible(!isMaximized());
+        m_size_grip->raise();
+    });
+
     ui->listAddResult->setIconSize(QSize(28, 28));
 
     // 连接状态横幅：断线重连/会话过期时覆盖在窗口顶部
@@ -138,9 +267,13 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
         ui->verticalLayout_3->insertWidget(0, header);
     }
 
-    // 群聊详情页：stackChat 的第 3 页
+    // 详情页放到聊天区右侧的无边框浮层里
+    m_detail_window = new DetailWindow(this);
+    m_detail_window->hide();
+
+    // 群聊详情
     m_group_detail = new GroupDetailWidget(this);
-    ui->stackChat->addWidget(m_group_detail);
+    m_detail_window->addPage(m_group_detail, false);
     connect(m_group_detail, &GroupDetailWidget::backRequested, this, &MainWindow::closeGroupDetail);
     connect(m_group_detail, &GroupDetailWidget::groupNameSubmitted,
             this, &MainWindow::onGroupNameSubmitted);
@@ -154,11 +287,26 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
             this, &MainWindow::onLeaveGroup);
 
     m_friend_detail = new FriendDetailWidget(this);
-    ui->stackChat->addWidget(m_friend_detail);
+    m_detail_window->addPage(m_friend_detail, false);
     connect(m_friend_detail, &FriendDetailWidget::backRequested,
             this, &MainWindow::closeFriendDetail);
     connect(m_friend_detail, &FriendDetailWidget::deleteRequested,
             this, &MainWindow::onDeleteFriend);
+    connect(m_friend_detail, &FriendDetailWidget::settingsRequested,
+            this, [this](qint64 uid, const QString &remark, bool muted, bool blocked)
+    {
+        Protocol::FriendSettingsRequest req;
+        req.uid = uid;
+        req.remark = remark;
+        req.muted = muted;
+        req.blocked = blocked;
+        m_sc->sendMessage(Protocol::MessageType::Friend_settings_update, req.toJson());
+        m_friend_detail->showStatus(QStringLiteral("正在保存..."));
+    });
+
+    // 点击详情浮层以外的地方 / 浮层失焦时关闭
+    qApp->installEventFilter(this);
+    m_detail_window->installEventFilter(this);
 
     // 输入框的 Ctrl+V 要能识别"剪贴板里是图片"
     ui->editInput->installEventFilter(this);
@@ -172,25 +320,119 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
     ui->btnAvatar->setText(QString());
     ui->btnAvatar->setIcon(Avatar::icon(m_my_info.avatar, 48, m_my_info.nickname));
     ui->btnAvatar->setIconSize(QSize(48, 48));
+    ui->btnAvatar->setToolTip(QStringLiteral("%1\n%2").arg(m_my_info.nickname, m_my_info.signature));
+    ui->labelPlaceHolder->setStyleSheet(QStringLiteral("color:#9aa0a6; font-size:13px;"));
+    ui->stackChat->setCurrentIndex(0);
     m_avatar_by_user.insert(m_my_info.uid, m_my_info.avatar);
+
+    m_btn_system = new QPushButton(QStringLiteral("系统"), this);
+    m_btn_system->setObjectName(QStringLiteral("btnSystem"));
+    m_btn_system->setMinimumSize(64, 40);
+    m_btn_system->setCursor(Qt::PointingHandCursor);
+    connect(m_btn_system, &QPushButton::clicked, this, &MainWindow::openSystemCenter);
+    ui->verticalLayout->insertWidget(3, m_btn_system);
+
+    m_system_badge = new QLabel(m_btn_system);
+    m_system_badge->setAlignment(Qt::AlignCenter);
+    m_system_badge->setFixedSize(16, 16);
+    m_system_badge->setStyleSheet(QStringLiteral(
+        "QLabel { background:#e5484d; color:white; border-radius:8px;"
+        " font-size:9px; font-weight:bold; }"));
+    m_system_badge->hide();
+
+    // 导航页按钮：QButtonGroup 负责互斥，ID 直接对应 stackList 的页索引
+    m_nav_group = new QButtonGroup(this);
+    m_nav_group->setExclusive(true);
+    ui->btnChat->setCheckable(true);
+    ui->btnContacts->setCheckable(true);
+    m_nav_group->addButton(ui->btnChat, 0);
+    m_nav_group->addButton(ui->btnContacts, 1);
+    ui->btnChat->setChecked(true);
+    connect(m_nav_group, &QButtonGroup::idClicked, this, &MainWindow::switchListPage);
+    connect(ui->btnChat, &QPushButton::toggled, this, [this](bool) { applyNavIcons(); });
+    connect(ui->btnContacts, &QPushButton::toggled, this, [this](bool) { applyNavIcons(); });
+    switchListPage(0);
+
+    auto *send_shortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Return")), this);
+    connect(send_shortcut, &QShortcut::activated, this, &MainWindow::on_btnSend_clicked);
+    auto *send_shortcut2 = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Enter")), this);
+    connect(send_shortcut2, &QShortcut::activated, this, &MainWindow::on_btnSend_clicked);
+    auto *escape_shortcut = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+    connect(escape_shortcut, &QShortcut::activated, this, [this]()
+    {
+        if (m_detail_friend_id > 0)
+            closeFriendDetail();
+        else if (m_detail_group_id > 0)
+            closeGroupDetail();
+    });
+
+    refreshSystemBadge();
+    applyTheme();
+    connect(&AppTheme::instance(), &AppTheme::modeChanged, this, [this](AppTheme::Mode)
+    {
+        applyTheme();
+    });
+
+    m_typing_timer = new QTimer(this);
+    m_typing_timer->setSingleShot(true);
+    connect(m_typing_timer, &QTimer::timeout, this, [this]()
+    {
+        if (m_current_peer_id <= 0)
+            return;
+        Protocol::TypingEvent ev;
+        ev.peer_type = (m_current_peer_type == ContactType::Group) ? 1 : 0;
+        ev.peer_id = m_current_peer_id;
+        ev.typing = false;
+        m_sc->sendMessage(Protocol::MessageType::Typing, ev.toJson());
+    });
+
+    connect(ui->editInput, &QTextEdit::textChanged, this, [this]()
+    {
+        if (m_current_peer_id <= 0 || ui->editInput->toPlainText().isEmpty())
+            return;
+
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (now - m_last_typing_ms < 1500)
+            return;
+        m_last_typing_ms = now;
+
+        Protocol::TypingEvent ev;
+        ev.peer_type = (m_current_peer_type == ContactType::Group) ? 1 : 0;
+        ev.peer_id = m_current_peer_id;
+        ev.typing = true;
+        m_sc->sendMessage(Protocol::MessageType::Typing, ev.toJson());
+        m_typing_timer->start(1800);
+    });
+
+    ui->scrollMsgs->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    ui->scrollMsgs->setFrameShape(QFrame::NoFrame);
+    ui->scrollMsgs->viewport()->installEventFilter(this);
+    ui->scrollMsgs->installEventFilter(this);
+
+    m_scrollbar_hide_timer = new QTimer(this);
+    m_scrollbar_hide_timer->setSingleShot(true);
+    m_scrollbar_hide_timer->setInterval(1400);
+    connect(m_scrollbar_hide_timer, &QTimer::timeout, this, &MainWindow::hideChatScrollBar);
 
     connect(ui->scrollMsgs->verticalScrollBar(), &QScrollBar::rangeChanged,
             this, [this](int, int max)
     {
         if (m_stick_to_bottom)
             ui->scrollMsgs->verticalScrollBar()->setValue(max);
+        showChatScrollBar();
     });
     connect(ui->scrollMsgs->verticalScrollBar(), &QScrollBar::valueChanged,
             this, [this](int value)
     {
         m_stick_to_bottom = value >= ui->scrollMsgs->verticalScrollBar()->maximum() - 4;
+        showChatScrollBar();
     });
 
     connect(m_sc, &ChatClient::messageReceived, this, &MainWindow::onMessageReceived);
 
-    ui->listFriends->clear();
+    m_friend_model->clear();
     ui->listChats->clear();
-    ui->listGroups->clear();
+    m_group_model->clear();
     m_conversations.clear();
     ensureRequestEntry();
     ensureGroupRequestEntry();
@@ -200,12 +442,14 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
     else
     {
         m_store.saveAccountInfo(m_my_info.uid, m_my_info.account,
-                                m_my_info.nickname, m_my_info.avatar);
+                                m_my_info.nickname, m_my_info.avatar, m_my_info.signature);
         rebuildConversationsFromStore();
+        refreshSystemBadge();
     }
 
     m_sc->sendMessage(Protocol::MessageType::Friend_list, {});
     m_sc->sendMessage(Protocol::MessageType::Group_list, {});
+    showChatScrollBar();
 }
 
 void MainWindow::rebuildConversationsFromStore()
@@ -228,13 +472,23 @@ void MainWindow::rebuildConversationsFromStore()
         {
             Protocol::FriendInfo p;
             if (m_store.userProfile(c.peer_id, p))
-                name = p.nickname.isEmpty() ? p.account : p.nickname;
+                name = p.remark.isEmpty()
+                           ? (p.nickname.isEmpty() ? p.account : p.nickname)
+                           : p.remark;
         }
         if (name.isEmpty())
             name = QStringLiteral("用户 #%1").arg(c.peer_id);
 
+        QString preview = c.last_text;
+        if (preview.startsWith(QLatin1Char('{')))
+        {
+            const QJsonObject meta = QJsonDocument::fromJson(preview.toUtf8()).object();
+            if (meta.contains(QStringLiteral("id")) && meta.contains(QStringLiteral("name")))
+                preview = previewText(preview, 2);
+        }
+
         ensureConversation(type, c.peer_id, name);
-        updateConversationPreview(conversationKey(type, c.peer_id), c.last_text,
+        updateConversationPreview(conversationKey(type, c.peer_id), preview,
                                   QDateTime::fromMSecsSinceEpoch(c.last_time).toString("HH:mm"));
     }
 }
@@ -280,15 +534,10 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         m_friends.remove(res->to_id);
         m_known_friend_ids.remove(res->to_id);
 
-        for (int i = ui->listFriends->count() - 1; i >= 0; --i)
-        {
-            QListWidgetItem *item = ui->listFriends->item(i);
-            if (item->data(RoleType).toInt() == static_cast<int>(ContactType::Friend)
-                && item->data(RoleId).toLongLong() == res->to_id)
-            {
-                delete ui->listFriends->takeItem(i);
-            }
-        }
+        const QModelIndex removed =
+            m_friend_model->indexOf(static_cast<int>(ContactType::Friend), res->to_id);
+        if (removed.isValid())
+            m_friend_model->removeAt(removed.row());
 
         if (m_detail_friend_id == res->to_id)
             closeFriendDetail();
@@ -321,6 +570,8 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
 
         Protocol::FriendInfo profile;
         const bool cached = m_store.userProfile(push->from_id, profile);
+        if (!cached)
+            requestFriendProfile(push->from_id);
 
         QString name = cached
                            ? (profile.nickname.isEmpty() ? profile.account : profile.nickname)
@@ -399,41 +650,6 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
             b->setStatus(stateText(st->state));
         break;
     }
-    case Protocol::MessageType::Friend_search_result:
-    {
-        auto res = Protocol::FriendSearchResult::fromJson(msg.data);
-        if (!res)
-        {
-        ui->labelAddHint->setText(QStringLiteral("没有找到匹配的账号"));
-            break;
-        }
-
-        ui->listAddResult->clear();
-        if (res->users.isEmpty())
-        {
-            ui->labelAddHint->setText(QStringLiteral("没有找到匹配的账号"));
-            break;
-        }
-
-        for (const auto &u : res->users)
-        {
-            QString text = u.nickname.isEmpty()
-                               ? u.account
-                               : QStringLiteral("%1（%2）").arg(u.nickname, u.account);
-            if (u.is_friend)
-                text += QStringLiteral("  · 已是好友");
-            else if (u.requested)
-                text += QStringLiteral("  · 已申请，等待处理");
-
-            auto *item = new QListWidgetItem(text, ui->listAddResult);
-            item->setData(RoleId, u.id);
-            item->setIcon(Avatar::icon(u.avatar, 28, text));
-            if (u.is_friend || u.requested)
-                item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
-        }
-        ui->labelAddHint->setText(QStringLiteral("共 %1 个结果，选中后发送申请").arg(res->users.size()));
-        break;
-    }
     case Protocol::MessageType::Friend_request_push:
     {
         auto push = Protocol::FriendRequestPush::fromJson(msg.data);
@@ -444,6 +660,17 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         updateRequestEntry();
         if (ui->stackList->currentIndex() == 3)
             refreshRequestList();
+
+        if (m_store.isOpen())
+        {
+            const QString who = push->from_nickname.isEmpty() ? push->from_account : push->from_nickname;
+            m_store.addSystemMessage(QStringLiteral("friend_request"), push->from_id,
+                                     QStringLiteral("好友申请"),
+                                     QStringLiteral("%1（%2）：%3")
+                                         .arg(who, push->from_account, push->message),
+                                     QDateTime::currentMSecsSinceEpoch());
+            refreshSystemBadge();
+        }
 
         qDebug() << "收到好友申请，来自" << push->from_id << "，共"
                  << m_pending_requests.size() << "条待处理";
@@ -461,6 +688,197 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
 
         updateRequestEntry();
         refreshRequestList();
+        break;
+    }
+    case Protocol::MessageType::System_notice:
+    {
+        auto notice = Protocol::SystemNotice::fromJson(msg.data);
+        if (!notice)
+            break;
+        if (m_store.isOpen())
+        {
+            m_store.addSystemMessage(notice->kind, 0, notice->title, notice->body,
+                                     QDateTime::currentMSecsSinceEpoch());
+            refreshSystemBadge();
+        }
+        break;
+    }
+    case Protocol::MessageType::Profile_update_result:
+    {
+        auto res = Protocol::ProfileUpdateResult::fromJson(msg.data);
+        if (!res)
+            break;
+        if (!res->ok)
+        {
+            QMessageBox::warning(this, QStringLiteral("资料修改失败"), res->err);
+            break;
+        }
+
+        m_my_info.nickname = res->nickname;
+        m_my_info.signature = res->signature;
+        m_my_info.avatar = res->avatar;
+        m_avatar_by_user[m_my_info.uid] = m_my_info.avatar;
+        ui->btnAvatar->setIcon(Avatar::icon(m_my_info.avatar, 48, m_my_info.nickname));
+        ui->btnAvatar->setToolTip(QStringLiteral("%1\n%2").arg(m_my_info.nickname, m_my_info.signature));
+        if (m_store.isOpen())
+            m_store.saveAccountInfo(m_my_info.uid, m_my_info.account, m_my_info.nickname,
+                                    m_my_info.avatar, m_my_info.signature);
+        QToolTip::showText(QCursor::pos(), QStringLiteral("资料已更新"), this, QRect(), 2500);
+        break;
+    }
+    case Protocol::MessageType::Profile_updated:
+    {
+        auto p = Protocol::ProfileUpdated::fromJson(msg.data);
+        if (!p)
+            break;
+        if (p->uid == m_my_info.uid)
+            break;
+
+        Protocol::FriendInfo info;
+        const bool had = m_store.userProfile(p->uid, info);
+        info.id = p->uid;
+        info.account = p->account;
+        info.nickname = p->nickname;
+        info.signature = p->signature;
+        info.avatar = p->avatar;
+        info.remark = had ? info.remark : QString();
+        info.muted = had ? info.muted : false;
+        info.blocked = had ? info.blocked : false;
+        if (m_store.isOpen())
+            m_store.upsertUserProfiles({info});
+
+        if (m_friends.contains(p->uid))
+        {
+            Protocol::FriendInfo &f = m_friends[p->uid];
+            f.account = info.account;
+            f.nickname = info.nickname;
+            f.signature = info.signature;
+            f.avatar = info.avatar;
+            const QString shown = f.remark.isEmpty() ? (f.nickname.isEmpty() ? f.account : f.nickname)
+                                                     : f.remark;
+            updateContactName(ContactType::Friend, p->uid, shown);
+            if (QListWidgetItem *conv = m_conversations.value(conversationKey(ContactType::Friend, p->uid)))
+                if (auto *w = qobject_cast<ChatItem *>(ui->listChats->itemWidget(conv)))
+                    w->setAvatar(f.avatar, shown);
+            const ContactEntry old = m_friend_model->entryOf(static_cast<int>(ContactType::Friend), p->uid);
+            if (old.id == p->uid)
+            {
+                ContactEntry updated = old;
+                updated.name = shown;
+                updated.avatar = f.avatar;
+                updated.subtitle = QStringLiteral("%1 · %2")
+                                       .arg(old.online ? QStringLiteral("在线") : QStringLiteral("离线"),
+                                            f.signature.isEmpty() ? f.account : f.signature);
+                m_friend_model->update(updated.type, updated.id, updated);
+            }
+        }
+        refreshFriendBubbles(p->uid);
+        break;
+    }
+    case Protocol::MessageType::Presence_update:
+    {
+        auto p = Protocol::PresenceUpdate::fromJson(msg.data);
+        if (!p)
+            break;
+        updatePresence(p->uid, p->online);
+        if (m_group_members.contains(p->uid))
+        {
+            m_group_members[p->uid].online = p->online;
+            if (m_detail_group_id > 0 && m_group_detail)
+                m_group_detail->setMemberPresence(p->uid, p->online);
+        }
+        break;
+    }
+    case Protocol::MessageType::Typing:
+    {
+        auto e = Protocol::TypingEvent::fromJson(msg.data);
+        if (e)
+            showTyping(e->from_id, e->peer_type, e->peer_id, e->typing);
+        break;
+    }
+    case Protocol::MessageType::Friend_profile_result:
+    {
+        auto res = Protocol::FriendProfileResult::fromJson(msg.data);
+        if (!res)
+            break;
+
+        m_friend_profile_requests.remove(res->uid);
+        if (!res->ok)
+        {
+            qDebug() << "好友资料请求失败:" << res->err;
+            break;
+        }
+
+        const qint64 uid = res->profile.id;
+        m_friend_profile_requests.remove(uid);
+        m_online_by_user[uid] = res->profile.online;
+        m_avatar_by_user[uid] = res->profile.avatar;
+        m_friends[uid] = res->profile;
+
+        if (m_store.isOpen())
+            m_store.upsertUserProfiles({res->profile});
+
+        const QString shown = res->profile.remark.isEmpty()
+                                  ? (res->profile.nickname.isEmpty() ? res->profile.account
+                                                                     : res->profile.nickname)
+                                  : res->profile.remark;
+        updateContactName(ContactType::Friend, uid, shown);
+        refreshFriendBubbles(uid);
+
+        const ContactEntry old = m_friend_model->entryOf(static_cast<int>(ContactType::Friend), uid);
+        if (old.id == uid)
+        {
+            ContactEntry updated = old;
+            updated.name = shown;
+            updated.avatar = res->profile.avatar;
+            updated.online = res->profile.online;
+            updated.subtitle = QStringLiteral("%1 · %2")
+                                   .arg(updated.online ? QStringLiteral("在线") : QStringLiteral("离线"),
+                                        res->profile.signature.isEmpty()
+                                            ? res->profile.account
+                                            : res->profile.signature);
+            m_friend_model->update(updated.type, updated.id, updated);
+        }
+
+        if (m_current_peer_type == ContactType::Friend && m_current_peer_id == uid)
+            updatePresence(uid, res->profile.online);
+
+        if (m_detail_friend_id == uid && m_friend_detail)
+        {
+            m_friend_detail->setFriend(uid, res->profile.account, shown, res->profile.avatar);
+            m_friend_detail->setProfileDetails(res->profile.signature, res->profile.remark,
+                                               res->profile.muted, res->profile.blocked);
+            if (m_detail_window)
+                m_detail_window->reposition(ui->scrollMsgs);
+        }
+        break;
+    }
+    case Protocol::MessageType::Friend_settings_result:
+    {
+        auto res = Protocol::FriendSettingsResult::fromJson(msg.data);
+        if (!res)
+            break;
+        if (!res->ok)
+        {
+            if (m_detail_friend_id == res->uid && m_friend_detail)
+                m_friend_detail->showStatus(res->err, true);
+            break;
+        }
+
+        if (m_friends.contains(res->uid))
+        {
+            Protocol::FriendInfo &f = m_friends[res->uid];
+            f.remark = res->remark;
+            f.muted = res->muted;
+            f.blocked = res->blocked;
+            const QString shown = f.remark.isEmpty() ? (f.nickname.isEmpty() ? f.account : f.nickname)
+                                                     : f.remark;
+            updateContactName(ContactType::Friend, res->uid, shown);
+        }
+        if (m_store.isOpen())
+            m_store.updateFriendSettings(res->uid, res->remark, res->muted, res->blocked);
+        if (m_detail_friend_id == res->uid && m_friend_detail)
+            m_friend_detail->showStatus(QStringLiteral("好友设置已保存"));
         break;
     }
     case Protocol::MessageType::Operation_result:
@@ -484,7 +902,6 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
             }
         }
 
-        ui->labelAddHint->setText(res->message);
         // 一律不弹窗：成功类由 Friend_list / Group_list 体现；
         // 失败也只用 3 秒自动消失的气泡提示一下，像“已读/已发送”那样轻量
         if (!res->ok)
@@ -504,50 +921,9 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         }
 
         m_group_names.insert(res->group_id, res->name);
-        QMessageBox::information(this, QStringLiteral("创建成功"),
-                                 QStringLiteral("群「%1」已创建\n群号：%2\n\n把群号发给好友，他们可以申请加入。")
-                                     .arg(res->name).arg(res->group_id));
 
         m_sc->sendMessage(Protocol::MessageType::Group_list, {});
         openConversation(ContactType::Group, res->group_id, res->name);
-        break;
-    }
-    case Protocol::MessageType::Group_search_result:
-    {
-        auto res = Protocol::GroupSearchResult::fromJson(msg.data);
-        if (!res)
-            break;
-
-        if (!res->found)
-        {
-            QMessageBox::information(this, QStringLiteral("加入群聊"),
-                                     QStringLiteral("群号 %1 不存在").arg(res->group_id));
-            break;
-        }
-        if (res->joined)
-        {
-            QMessageBox::information(this, QStringLiteral("加入群聊"),
-                                     QStringLiteral("你已经在群「%1」里了").arg(res->name));
-            break;
-        }
-        if (res->requested)
-        {
-            QMessageBox::information(this, QStringLiteral("加入群聊"),
-                                     QStringLiteral("已经申请过了，等待群主处理"));
-            break;
-        }
-
-        const auto answer = QMessageBox::question(
-            this, QStringLiteral("加入群聊"),
-            QStringLiteral("找到群「%1」（%2 人）\n\n是否发送加入申请？").arg(res->name).arg(res->member_count),
-            QMessageBox::Yes | QMessageBox::No);
-        if (answer != QMessageBox::Yes)
-            break;
-
-        Protocol::GroupJoinRequest req;
-        req.group_id = res->group_id;
-        req.message = QStringLiteral("%1 申请加入群聊").arg(m_my_info.nickname);
-        m_sc->sendMessage(Protocol::MessageType::Group_join, req.toJson());
         break;
     }
     case Protocol::MessageType::Group_request_push:
@@ -560,6 +936,18 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         updateGroupRequestEntry();
         if (ui->stackList->currentIndex() == 4)
             refreshGroupRequestList();
+
+        if (m_store.isOpen())
+        {
+            m_store.addSystemMessage(QStringLiteral("group_request"), push->from_id,
+                                     QStringLiteral("群申请"),
+                                     QStringLiteral("%1 申请加入群「%2」：%3")
+                                         .arg(push->from_nickname.isEmpty() ? push->from_account
+                                                                            : push->from_nickname,
+                                              push->group_name, push->message),
+                                     QDateTime::currentMSecsSinceEpoch());
+            refreshSystemBadge();
+        }
 
         qDebug() << "收到群申请: group" << push->group_id << "from" << push->from_id;
         break;
@@ -654,6 +1042,8 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
             m_group_detail->setMembers(res->members);
             m_group_detail->setMyNickname(m_my_group_nicknames.value(res->group_id,
                                                                      m_my_info.nickname));
+            if (m_detail_window)
+                m_detail_window->reposition(ui->scrollMsgs);
         }
 
         // 快照到达后刷新当前群已有气泡的昵称/头像
@@ -677,21 +1067,17 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         // 服务端已经移除成员关系；本地保留历史消息，只移出群列表
         m_group_names.remove(res->group_id);
         m_group_owners.remove(res->group_id);
+        m_group_remarks.remove(res->group_id);
         m_group_member_counts.remove(res->group_id);
         m_group_profile_versions.remove(res->group_id);
         m_my_group_nicknames.remove(res->group_id);
         m_group_profile_requests.remove(res->group_id);
         m_group_members.clear();
 
-        for (int i = ui->listGroups->count() - 1; i >= 0; --i)
-        {
-            QListWidgetItem *item = ui->listGroups->item(i);
-            if (item->data(RoleType).toInt() == static_cast<int>(ContactType::Group)
-                && item->data(RoleId).toLongLong() == res->group_id)
-            {
-                delete ui->listGroups->takeItem(i);
-            }
-        }
+        const QModelIndex removed =
+            m_group_model->indexOf(static_cast<int>(ContactType::Group), res->group_id);
+        if (removed.isValid())
+            m_group_model->removeAt(removed.row());
 
         if (m_detail_group_id == res->group_id)
             closeGroupDetail();
@@ -741,7 +1127,7 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         }
 
         m_group_names[res->group_id] = res->name;
-        updateContactName(ContactType::Group, res->group_id, res->name);
+        updateContactName(ContactType::Group, res->group_id, groupDisplayName(res->group_id));
         updateGroupListText(res->group_id);
 
         if (res->group_id == m_detail_group_id)
@@ -854,11 +1240,21 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         meta[QStringLiteral("name")] = m_upload_name;
         meta[QStringLiteral("size")] = static_cast<double>(m_upload_bytes.size());
 
-        const int kind = (m_upload_name.endsWith(QStringLiteral(".jpg"))
-                          || m_upload_name.endsWith(QStringLiteral(".png"))) ? 2 : 2;
-        Q_UNUSED(kind);
+        const bool is_image = m_upload_name.endsWith(QStringLiteral(".jpg"), Qt::CaseInsensitive)
+                              || m_upload_name.endsWith(QStringLiteral(".jpeg"), Qt::CaseInsensitive)
+                              || m_upload_name.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive)
+                              || m_upload_name.endsWith(QStringLiteral(".gif"), Qt::CaseInsensitive)
+                              || m_upload_name.endsWith(QStringLiteral(".webp"), Qt::CaseInsensitive);
 
-        sendMessageBody(QString::fromUtf8(QJsonDocument(meta).toJson(QJsonDocument::Compact)), 2);
+        TextBubble *bubble = sendMessageBody(
+            QString::fromUtf8(QJsonDocument(meta).toJson(QJsonDocument::Compact)), 2);
+
+        // 发送方直接用刚上传的本地字节渲染，避免先显示文件气泡再等下载
+        if (bubble && is_image)
+        {
+            bubble->setImageBytes(m_upload_bytes);
+            m_image_bubbles[m_upload_id] = bubble;
+        }
         m_upload_bytes.clear();
         break;
     }
@@ -1086,6 +1482,26 @@ void MainWindow::requestGroupProfile(qint64 group_id)
     });
 }
 
+void MainWindow::requestFriendProfile(qint64 uid)
+{
+    if (uid <= 0 || m_friend_profile_requests.contains(uid))
+        return;
+
+    Protocol::FriendProfileRequest req;
+    req.uid = uid;
+    if (m_sc->sendMessage(Protocol::MessageType::Friend_profile, req.toJson()).isEmpty())
+        return;
+
+    m_friend_profile_requests.insert(uid);
+
+    // 超时不阻塞渲染：气泡已经用默认/内存头像显示，迟到响应仍会刷新
+    QTimer::singleShot(ProfileTimeoutMs, this, [this, uid]()
+    {
+        if (m_friend_profile_requests.remove(uid))
+            qDebug() << "好友资料请求超时，先使用默认头像 uid =" << uid;
+    });
+}
+
 void MainWindow::refreshGroupBubbles(qint64 group_id)
 {
     if (m_current_peer_type != ContactType::Group || m_current_peer_id != group_id)
@@ -1169,7 +1585,7 @@ void MainWindow::rebuildFriendList(const QList<Protocol::FriendInfo> &friends)
             refreshFriendBubbles(m_current_peer_id);
     }
 
-    ui->listFriends->clear();
+    m_friend_model->clear();
     ensureRequestEntry();
 
     // 邀请好友进群时要从这里选人
@@ -1184,9 +1600,15 @@ void MainWindow::rebuildFriendList(const QList<Protocol::FriendInfo> &friends)
 
         current.insert(f.id);
         m_avatar_by_user.insert(f.id, f.avatar);
-        addContact(ContactType::Friend, f.id,
-                   f.nickname.isEmpty() ? f.account : f.nickname,
-                   f.account, f.avatar);
+        m_online_by_user[f.id] = f.online;
+
+        const QString shown = f.remark.isEmpty()
+                                  ? (f.nickname.isEmpty() ? f.account : f.nickname)
+                                  : f.remark;
+        const QString subtitle = QStringLiteral("%1 · %2")
+                                     .arg(f.online ? QStringLiteral("在线") : QStringLiteral("离线"),
+                                          f.signature.isEmpty() ? f.account : f.signature);
+        addContact(ContactType::Friend, f.id, shown, subtitle, f.avatar, f.online, f.muted);
     }
 
     if (m_friend_list_loaded)
@@ -1217,65 +1639,52 @@ void MainWindow::rebuildFriendList(const QList<Protocol::FriendInfo> &friends)
             w->setAvatar(f.avatar, f.nickname.isEmpty() ? f.account : f.nickname);
     }
 
-    if (ui->listFriends->count() <= 1)
+    if (m_friend_model->count() <= 1)
     {
-        auto *empty = new QListWidgetItem(QStringLiteral("还没有好友"), ui->listFriends);
-        empty->setFlags(Qt::NoItemFlags);
-        empty->setForeground(QColor(0x99, 0x99, 0x99));
-        empty->setSizeHint(QSize(0, 48));
+        addContact(ContactType::Friend, 0, QStringLiteral("还没有好友"), QString(),
+                   QString(), false, false, 0, false, true);
     }
     else
     {
-        for (int i = 1; i < ui->listFriends->count(); ++i)
+        for (int i = 1; i < m_friend_model->count(); ++i)
         {
-            QListWidgetItem *it = ui->listFriends->item(i);
-            const qint64 fid = it->data(RoleId).toLongLong();
-            if (m_conversations.contains(conversationKey(ContactType::Friend, fid)))
-                updateContactName(ContactType::Friend, fid, it->text());
+            const ContactEntry e = m_friend_model->at(i);
+            if (m_conversations.contains(conversationKey(ContactType::Friend, e.id)))
+                updateContactName(ContactType::Friend, e.id, e.name);
         }
     }
 }
 
-QListWidgetItem *MainWindow::addContact(ContactType type, qint64 id,
-                                        const QString &display_name, const QString &subtitle,
-                                        const QString &avatar)
+void MainWindow::addContact(ContactType type, qint64 id,
+                            const QString &display_name, const QString &subtitle,
+                            const QString &avatar, bool online, bool muted, int badge,
+                            bool request, bool empty)
 {
-    auto *item = new QListWidgetItem(ui->listFriends);
+    ContactEntry entry;
+    entry.type = static_cast<int>(type);
+    entry.id = id;
+    entry.name = display_name;
+    entry.subtitle = subtitle;
+    entry.avatar = avatar;
+    entry.online = online;
+    entry.muted = muted;
+    entry.badge = badge;
+    entry.request = request;
+    entry.empty = empty;
 
-    item->setData(RoleId, id);                      // qlonglong
-    item->setData(RoleType, static_cast<int>(type));
-
-    item->setText(display_name);
-    item->setSizeHint(QSize(0, 52));
-
-    item->setIcon(Avatar::icon(avatar, 32, display_name));
-
-    QString tip = display_name;
-    if (!subtitle.isEmpty() && subtitle != display_name)
-        tip += QStringLiteral("\n") + subtitle;
-    item->setToolTip(tip);
-
-    if (type == ContactType::Group)
-    {
-        QFont f = item->font();
-        f.setBold(true);
-        item->setFont(f);
-        item->setForeground(QColor(0x33, 0x66, 0xaa));
-    }
-
-    return item;
+    ContactModel *model = (type == ContactType::Group) ? m_group_model : m_friend_model;
+    if (model)
+        model->add(entry);
 }
 
 QString MainWindow::contactDisplayName(ContactType type, qint64 id) const
 {
-    for (int i = 0; i < ui->listFriends->count(); ++i)
+    ContactModel *model = (type == ContactType::Group) ? m_group_model : m_friend_model;
+    if (model)
     {
-        QListWidgetItem *it = ui->listFriends->item(i);
-        if (static_cast<ContactType>(it->data(RoleType).toInt()) == type
-            && it->data(RoleId).toLongLong() == id)
-        {
-            return it->text();
-        }
+        const ContactEntry e = model->entryOf(static_cast<int>(type), id);
+        if (e.id == id && !e.name.isEmpty())
+            return e.name;
     }
     return QString::number(id);
 }
@@ -1287,20 +1696,16 @@ void MainWindow::updateContactName(ContactType type, qint64 id, const QString &n
 
     m_store.upsertConversation(static_cast<int>(type), id, name);
 
-    for (int i = 0; i < ui->listFriends->count(); ++i)
+    ContactModel *model = (type == ContactType::Group) ? m_group_model : m_friend_model;
+    if (model)
     {
-        QListWidgetItem *it = ui->listFriends->item(i);
-        if (static_cast<ContactType>(it->data(RoleType).toInt()) != type)
-            continue;
-        if (it->data(RoleId).toLongLong() != id)
-            continue;
-
-        if (it->text() != name)
+        const ContactEntry old = model->entryOf(static_cast<int>(type), id);
+        if (old.id == id && old.name != name)
         {
-            it->setText(name);
-    qDebug() << "联系人改名:" << id << "->" << name;
+            ContactEntry updated = old;
+            updated.name = name;
+            model->update(static_cast<int>(type), id, updated);
         }
-        break;
     }
 
     const QString key = conversationKey(type, id);
@@ -1326,6 +1731,12 @@ QString MainWindow::conversationKey(ContactType type, qint64 id)
     return QString(prefix) + QLatin1Char(':') + QString::number(id);
 }
 
+QString MainWindow::groupDisplayName(qint64 group_id) const
+{
+    const QString remark = m_group_remarks.value(group_id);
+    return remark.isEmpty() ? m_group_names.value(group_id) : remark;
+}
+
 QListWidgetItem *MainWindow::ensureConversation(ContactType type, qint64 id, const QString &title)
 {
     const QString key = conversationKey(type, id);
@@ -1345,7 +1756,9 @@ QListWidgetItem *MainWindow::ensureConversation(ContactType type, qint64 id, con
         Protocol::FriendInfo p;
         if (m_store.userProfile(id, p))
         {
-            display_title = p.nickname.isEmpty() ? p.account : p.nickname;
+            display_title = p.remark.isEmpty()
+                                ? (p.nickname.isEmpty() ? p.account : p.nickname)
+                                : p.remark;
             avatar_name = p.avatar;
         }
     }
@@ -1389,6 +1802,15 @@ void MainWindow::updateConversationPreview(const QString &key, const QString &te
 
 void MainWindow::setUnread(const QString &key, int count)
 {
+    // 免打扰好友不显示未读角标
+    if (key.startsWith(QStringLiteral("F:")))
+    {
+        bool ok = false;
+        const qint64 uid = key.mid(2).toLongLong(&ok);
+        if (ok && m_friends.value(uid).muted)
+            return;
+    }
+
     if (count <= 0)
         m_unread.remove(key);
     else
@@ -1406,12 +1828,18 @@ void MainWindow::setUnread(const QString &key, int count)
 
 void MainWindow::openConversation(ContactType type, qint64 id, const QString &title)
 {
+    if (m_detail_window && m_detail_window->isVisible())
+        closeDetailWindow();
+
     m_current_peer_id = id;
     m_current_conv_key = conversationKey(type, id);
     m_current_peer_type = type;
     m_current_session_type = (type == ContactType::Group)
                                  ? Protocol::MessageType::Group_chat
                                  : Protocol::MessageType::Single_chat;
+
+    if (type == ContactType::Friend)
+        updatePresence(id, m_online_by_user.value(id, false));
 
     // 从详情页切回来（或换会话）：收起详情，“...”只给群聊看
     m_detail_group_id = 0;
@@ -1425,10 +1853,17 @@ void MainWindow::openConversation(ContactType type, qint64 id, const QString &ti
     clearBubble();  // 清空消息气泡
     m_stick_to_bottom = true;
 
+    // 单聊：历史缓存缺失时补拉一次好友资料，快照回来刷新当前气泡
+    if (type == ContactType::Friend)
+    {
+        Protocol::FriendInfo cached_profile;
+        if (!m_store.userProfile(id, cached_profile))
+            requestFriendProfile(id);
+    }
+
     // 群聊：本地缓存版本落后或没有缓存时拉一次成员快照
     if (type == ContactType::Group)
-    {
-        Protocol::GroupMemberInfo self_profile;
+    {        Protocol::GroupMemberInfo self_profile;
         if (m_store.groupMemberProfile(id, m_my_info.uid, self_profile)
             && !self_profile.group_nickname.isEmpty())
         {
@@ -1534,9 +1969,11 @@ void MainWindow::openConversation(ContactType type, qint64 id, const QString &ti
     setUnread(m_current_conv_key, 0);
 
     ui->labelChatTitle->setText(title);
+    if (type == ContactType::Friend)
+        updatePresence(id, m_online_by_user.value(id, false));
     ui->stackChat->setCurrentIndex(1);
     ui->stackList->setMaximumWidth(ChatListWidth);   // 回到聊天页，列恢复窄宽度
-    ui->editSearch->setMaximumWidth(ChatListWidth);
+    ui->editSearch->setMaximumWidth(ChatListWidth - 36);
     ui->stackList->setCurrentIndex(0);
     ui->editInput->clear();
     ui->editInput->setFocus();
@@ -1552,12 +1989,16 @@ void MainWindow::on_listChats_itemClicked(QListWidgetItem *item)
     openConversation(type, id, item->data(RoleName).toString());
 }
 
-void MainWindow::on_listFriends_itemClicked(QListWidgetItem *item)
+void MainWindow::on_listFriends_clicked(const QModelIndex &index)
 {
-    if (!item || !(item->flags() & Qt::ItemIsEnabled))
+    if (!index.isValid())
         return;
 
-    if (item->data(RoleId).toLongLong() == RequestEntryId)
+    const ContactEntry entry = m_friend_model->at(index.row());
+    if (entry.empty)
+        return;
+
+    if (entry.id == RequestEntryId)
     {
         ui->stackList->setCurrentIndex(3);      // page_requests
         refreshRequestList();
@@ -1565,44 +2006,38 @@ void MainWindow::on_listFriends_itemClicked(QListWidgetItem *item)
         return;
     }
 
-    const auto type = static_cast<ContactType>(item->data(RoleType).toInt());
-    const qint64 id = item->data(RoleId).toLongLong();
-    openConversation(type, id, item->text());
+    openConversation(ContactType::Friend, entry.id, entry.name);
 }
 
 
 void MainWindow::ensureRequestEntry()
 {
-    for (int i = 0; i < ui->listFriends->count(); ++i)
-    {
-        if (ui->listFriends->item(i)->data(RoleId).toLongLong() == RequestEntryId)
-            return;
-    }
+    if (m_friend_model->indexOf(static_cast<int>(ContactType::Friend), RequestEntryId).isValid())
+        return;
 
-    auto *entry = new QListWidgetItem(ui->listFriends);
-    entry->setData(RoleId, RequestEntryId);
-    entry->setData(RoleType, static_cast<int>(ContactType::Friend));
-    entry->setSizeHint(QSize(0, 48));
-    entry->setForeground(QColor(0x33, 0x66, 0xaa));
-    ui->listFriends->insertItem(0, ui->listFriends->takeItem(ui->listFriends->count() - 1));
-
+    ContactEntry entry;
+    entry.type = static_cast<int>(ContactType::Friend);
+    entry.id = RequestEntryId;
+    entry.name = QStringLiteral("好友申请");
+    entry.request = true;
+    m_friend_model->addFront(entry);
     updateRequestEntry();
 }
 
 void MainWindow::updateRequestEntry()
 {
-    for (int i = 0; i < ui->listFriends->count(); ++i)
-    {
-        QListWidgetItem *it = ui->listFriends->item(i);
-        if (it->data(RoleId).toLongLong() != RequestEntryId)
-            continue;
-
-        const int n = m_pending_requests.size();
-        it->setText(n > 0 ? QStringLiteral("好友申请（%1）").arg(n) : QStringLiteral("好友申请"));
-        it->setToolTip(n > 0 ? QStringLiteral("有 %1 条待处理的好友申请").arg(n)
-                             : QStringLiteral("暂无新的好友申请"));
+    const QModelIndex idx =
+        m_friend_model->indexOf(static_cast<int>(ContactType::Friend), RequestEntryId);
+    if (!idx.isValid())
         return;
-    }
+
+    ContactEntry entry = m_friend_model->at(idx.row());
+    const int n = m_pending_requests.size();
+    entry.name = n > 0 ? QStringLiteral("好友申请（%1）").arg(n) : QStringLiteral("好友申请");
+    entry.badge = n;
+    entry.subtitle = n > 0 ? QStringLiteral("有 %1 条待处理").arg(n)
+                           : QStringLiteral("暂无新的好友申请");
+    m_friend_model->update(entry.type, entry.id, entry);
 }
 
 void MainWindow::refreshRequestList()
@@ -1678,68 +2113,400 @@ void MainWindow::on_btnRejectRequest_clicked()
 }
 
 
+void MainWindow::on_btnAvatar_clicked()
+{
+    if (m_profile_dialog)
+        return;
+
+    auto *dlg = new ProfileDialog(this);
+    m_profile_dialog = dlg;
+    dlg->setProfile(m_my_info.nickname, m_my_info.signature, m_my_info.avatar);
+
+    connect(dlg, &ProfileDialog::saveRequested, this, [this, dlg]()
+    {
+        Protocol::ProfileUpdateRequest req;
+        req.nickname = dlg->nickname();
+        req.signature = dlg->signature();
+        req.avatar = dlg->avatar();
+        if (req.nickname.isEmpty())
+            return;
+        m_sc->sendMessage(Protocol::MessageType::Profile_update, req.toJson());
+        dlg->accept();
+    });
+    connect(dlg, &QDialog::finished, this, [this]()
+    {
+        m_profile_dialog = nullptr;
+    });
+    dlg->show();
+}
+
+void MainWindow::updatePresence(qint64 uid, bool online)
+{
+    if (uid <= 0)
+        return;
+    m_online_by_user[uid] = online;
+
+    const ContactEntry old = m_friend_model->entryOf(static_cast<int>(ContactType::Friend), uid);
+    if (old.id == uid)
+    {
+        ContactEntry updated = old;
+        updated.online = online;
+        updated.subtitle = QStringLiteral("%1 · %2")
+                               .arg(online ? QStringLiteral("在线") : QStringLiteral("离线"),
+                                    updated.subtitle.section(QStringLiteral(" · "), 1));
+        m_friend_model->update(updated.type, updated.id, updated);
+    }
+
+    if (m_current_peer_type == ContactType::Friend && m_current_peer_id == uid)
+        ui->labelChatTitle->setText(QStringLiteral("%1（%2）")
+                                        .arg(contactDisplayName(ContactType::Friend, uid),
+                                             online ? QStringLiteral("在线") : QStringLiteral("离线")));
+}
+
+void MainWindow::showTyping(qint64 uid, int peer_type, qint64 peer_id, bool typing)
+{
+    if (!typing)
+        return;
+
+    if (peer_type == 0)
+    {
+        if (m_current_peer_type == ContactType::Friend && m_current_peer_id == uid)
+        {
+            const QString name = contactDisplayName(ContactType::Friend, uid);
+            ui->labelChatTitle->setText(QStringLiteral("%1（正在输入...）").arg(name));
+        }
+        QTimer::singleShot(2500, this, [this, uid]()
+        {
+            if (m_current_peer_type != ContactType::Friend || m_current_peer_id != uid)
+                return;
+            const QString name = contactDisplayName(ContactType::Friend, uid);
+            const bool online = m_online_by_user.value(uid, false);
+            ui->labelChatTitle->setText(QStringLiteral("%1（%2）")
+                                            .arg(name, online ? QStringLiteral("在线")
+                                                              : QStringLiteral("离线")));
+        });
+        return;
+    }
+
+    if (m_current_peer_type == ContactType::Group && m_current_peer_id == peer_id)
+    {
+        Protocol::GroupMemberInfo profile;
+        QString name = QStringLiteral("有人");
+        if (m_store.groupMemberProfile(peer_id, uid, profile))
+            name = profile.group_nickname.isEmpty() ? profile.nickname : profile.group_nickname;
+        ui->labelChatTitle->setText(QStringLiteral("%1（%2 正在输入...）")
+                                        .arg(m_group_names.value(peer_id), name));
+
+        QTimer::singleShot(2500, this, [this, peer_id]()
+        {
+            if (m_current_peer_type == ContactType::Group && m_current_peer_id == peer_id)
+                ui->labelChatTitle->setText(m_group_names.value(peer_id));
+        });
+    }
+}
+
+void MainWindow::showChatScrollBar()
+{
+    if (!m_scrollbar_hide_timer)
+        return;
+
+    QScrollBar *bar = ui->scrollMsgs->verticalScrollBar();
+    bar->setVisible(true);
+    m_scrollbar_hide_timer->start();
+}
+
+void MainWindow::hideChatScrollBar()
+{
+    QScrollBar *bar = ui->scrollMsgs->verticalScrollBar();
+    if (bar->isSliderDown() || bar->underMouse())
+    {
+        m_scrollbar_hide_timer->start(800);
+        return;
+    }
+    bar->hide();
+}
+
+void MainWindow::applyTheme()
+{
+    const AppTheme &t = AppTheme::instance();
+
+    // 聊天页与输入框同色；消息滚动区做成圆角卡片
+    ui->chatPage->setAttribute(Qt::WA_StyledBackground, true);
+    ui->chatPage->setStyleSheet(QStringLiteral("QWidget#chatPage { background:%1; }")
+                                    .arg(t.css(t.cardBg())));
+    ui->verticalLayout_3->setContentsMargins(10, 0, 10, 6);
+    ui->verticalLayout_3->setSpacing(6);
+    ui->scrollMsgs->setStyleSheet(QStringLiteral(
+        "QScrollArea#scrollMsgs { background:%1; border:1px solid %2; border-radius:12px; }")
+        .arg(t.css(t.cardBg()), t.css(t.borderColor())));
+    ui->scrollMsgs->viewport()->setStyleSheet(QStringLiteral("background:transparent;"));
+    ui->scrollAreaWidgetContents->setStyleSheet(QStringLiteral("background:transparent;"));
+
+    if (m_detail_window)
+    {
+        m_detail_window->setStyleSheet(QStringLiteral(
+            "QWidget#detailWindow { background:%1; border:1px solid %2; }")
+            .arg(t.css(t.cardBg()), t.css(t.borderColor())));
+        WindowEffects::apply(m_detail_window, t.isDark(), false);
+    }
+
+    ui->scrollMsgs->verticalScrollBar()->setStyleSheet(t.scrollBarStyle());
+
+    if (m_btn_chat_more)
+        m_btn_chat_more->setStyleSheet(QStringLiteral(
+            "QToolButton { border:none; background:transparent; color:%1;"
+            " font-size:18px; font-weight:bold; padding-bottom:8px; }"
+            "QToolButton:hover { background:%2; border-radius:6px; }")
+            .arg(t.css(t.textSecondary()), t.css(t.hoverBg())));
+
+    const QString tab_style = QStringLiteral(
+        "QPushButton { border:1px solid %1; border-radius:6px; padding:4px 10px;"
+        " background:%2; color:%3; }"
+        "QPushButton:checked { background:%4; border-color:%5; color:%6; font-weight:bold; }")
+        .arg(t.css(t.borderColor()), t.css(t.panelBg()), t.css(t.textSecondary()),
+             t.css(t.accent().lighter(185)), t.css(t.accent()),
+             t.css(t.textPrimary()));
+    ui->btnTabFriends->setStyleSheet(tab_style);
+    ui->btnTabGroups->setStyleSheet(tab_style);
+    ui->labelPlaceHolder->setStyleSheet(QStringLiteral("color:%1; font-size:13px;")
+                                            .arg(t.css(t.textSecondary())));
+
+    if (m_emoji_panel)
+    {
+        m_emoji_panel->setStyleSheet(QStringLiteral(
+            "QWidget#emojiPanel { background:%1; border:1px solid %2; border-radius:8px; }"
+            "QScrollArea#emojiScroll { border:none; background:transparent; }"
+            "QWidget#emojiContent { background:transparent; }"
+            "QToolButton { border:none; background:transparent; }"
+            "QToolButton:hover { background:%3; border-radius:5px; }"
+            "QScrollBar:vertical { background:transparent; width:7px; margin:2px; }"
+            "QScrollBar::handle:vertical { background:%4; border-radius:3px; min-height:24px; }"
+            "QScrollBar::handle:vertical:hover { background:%5; }"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }"
+            "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:transparent; }")
+            .arg(t.css(t.panelBg()), t.css(t.borderColor()), t.css(t.hoverBg()),
+                 t.css(t.textSecondary().lighter(135)),
+                 t.css(t.textSecondary())));
+    }
+
+    applyNavIcons();
+}
+
+void MainWindow::applyNavIcons()
+{
+    const AppTheme &t = AppTheme::instance();
+    const QColor color = t.textSecondary();
+    const QColor selected_color = t.success();
+
+    const QString nav_style = QStringLiteral(
+        "QPushButton { border:none; background:transparent; }"
+        "QPushButton:hover { background:%1; border-radius:8px; }"
+        "QPushButton:checked { background:transparent; }")
+        .arg(t.css(t.hoverBg()));
+
+    const QList<QPushButton *> nav_buttons = {
+        ui->btnChat, ui->btnContacts, ui->btnSettings, m_btn_system
+    };
+    for (QPushButton *b : nav_buttons)
+    {
+        if (!b)
+            continue;
+        b->setText(QString());
+        b->setMinimumSize(48, 48);
+        b->setMaximumSize(48, 48);
+        b->setIconSize(QSize(26, 26));
+        b->setStyleSheet(nav_style);
+    }
+
+    auto set_nav_icon = [&](QPushButton *b, const QIcon &icon)
+    {
+        const QIcon::Mode mode = b->isChecked() ? QIcon::Selected : QIcon::Normal;
+        b->setIcon(QIcon(icon.pixmap(48, 48, mode)));
+        b->update();
+    };
+
+    set_nav_icon(ui->btnChat, NavIcons::chat(color, selected_color));
+    ui->btnChat->setToolTip(QStringLiteral("聊天"));
+    set_nav_icon(ui->btnContacts, NavIcons::contacts(color, selected_color));
+    ui->btnContacts->setToolTip(QStringLiteral("通讯录"));
+
+    ui->btnAvatar->setMinimumSize(48, 48);
+    ui->btnAvatar->setMaximumSize(48, 48);
+    ui->btnAvatar->setIconSize(QSize(42, 42));
+    ui->btnAvatar->setStyleSheet(QStringLiteral(
+        "QPushButton { border:none; background:transparent; border-radius:8px; }"
+        "QPushButton:hover { background:%1; }").arg(t.css(t.hoverBg())));
+
+    set_nav_icon(ui->btnSettings, NavIcons::settings(color, selected_color));
+    ui->btnSettings->setToolTip(QStringLiteral("设置"));
+    set_nav_icon(m_btn_system, NavIcons::system(color, selected_color));
+    refreshSystemBadge();
+}
+
+void MainWindow::refreshSystemBadge()
+{    if (!m_btn_system || !m_store.isOpen())
+        return;
+    const int unread = m_store.unreadSystemMessageCount();
+    m_btn_system->setText(QString());
+    m_btn_system->setToolTip(unread > 0
+                                 ? QStringLiteral("系统消息（%1）").arg(unread)
+                                 : QStringLiteral("系统消息"));
+    if (m_system_badge)
+    {
+        m_system_badge->setText(unread > 99 ? QStringLiteral("99+")
+                                            : QString::number(unread));
+        m_system_badge->setVisible(unread > 0);
+        m_system_badge->move(30, 2);
+        m_system_badge->raise();
+    }
+}
+
+void MainWindow::openSystemCenter()
+{
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("系统消息"));
+    dlg.resize(460, 520);
+
+    auto *layout = new QVBoxLayout(&dlg);
+    auto *list = new QListWidget(&dlg);
+    list->setAlternatingRowColors(true);
+    layout->addWidget(list, 1);
+
+    const QList<LocalSystemMessage> messages = m_store.systemMessages(200);
+    for (const LocalSystemMessage &m : messages)
+    {
+        const QString time = QDateTime::fromMSecsSinceEpoch(m.ts).toString(QStringLiteral("MM-dd HH:mm"));
+        auto *item = new QListWidgetItem(QStringLiteral("[%1] %2\n%3").arg(time, m.title, m.body), list);
+        item->setData(Qt::UserRole, m.id);
+        if (!m.read)
+        {
+            QFont f = item->font();
+            f.setBold(true);
+            item->setFont(f);
+        }
+    }
+    if (messages.isEmpty())
+    {
+        auto *empty = new QListWidgetItem(QStringLiteral("暂无系统消息"), list);
+        empty->setFlags(Qt::NoItemFlags);
+        empty->setForeground(QColor(0x99, 0x99, 0x99));
+    }
+
+    connect(list, &QListWidget::itemClicked, this, [this](QListWidgetItem *item)
+    {
+        const qint64 id = item ? item->data(Qt::UserRole).toLongLong() : 0;
+        if (id > 0)
+        {
+            m_store.markSystemRead(id);
+            item->setFont(font());
+            refreshSystemBadge();
+        }
+    });
+
+    auto *buttons = new QHBoxLayout;
+    auto *mark_all = new QPushButton(QStringLiteral("全部已读"), &dlg);
+    connect(mark_all, &QPushButton::clicked, &dlg, [this, list]()
+    {
+        m_store.markAllSystemRead();
+        for (int i = 0; i < list->count(); ++i)
+            list->item(i)->setFont(font());
+        refreshSystemBadge();
+    });
+    auto *close = new QPushButton(QStringLiteral("关闭"), &dlg);
+    connect(close, &QPushButton::clicked, &dlg, &QDialog::accept);
+    buttons->addWidget(mark_all);
+    buttons->addStretch(1);
+    buttons->addWidget(close);
+    layout->addLayout(buttons);
+
+    dlg.exec();
+    refreshSystemBadge();
+}
+
+void MainWindow::switchListPage(int index)
+{
+    const int width = (index == 1) ? ContactsWidth : ChatListWidth;
+    ui->stackList->setMaximumWidth(width);
+    ui->editSearch->setMaximumWidth(qMax(120, width - 36));
+    ui->stackList->setCurrentIndex(index);
+    applyNavIcons();
+}
+
+void MainWindow::on_btnQuickAdd_clicked()
+{
+    if (m_quick_add_menu)
+    {
+        m_quick_add_menu->close();
+        m_quick_add_menu->deleteLater();
+        m_quick_add_menu = nullptr;
+    }
+
+    const AppTheme &t = AppTheme::instance();
+    auto *menu = new QWidget(this, Qt::Popup);
+    menu->setObjectName(QStringLiteral("quickAddMenu"));
+    menu->setFixedSize(160, 86);
+    menu->setStyleSheet(QStringLiteral(
+        "QWidget#quickAddMenu { background:%1; border:1px solid %2; border-radius:8px; }"
+        "QPushButton { border:none; background:transparent; color:%3; text-align:left;"
+        " padding:7px 12px; border-radius:6px; font-size:13px; }"
+        "QPushButton:hover { background:%4; }")
+        .arg(t.css(t.panelBg()), t.css(t.borderColor()),
+             t.css(t.textPrimary()), t.css(t.hoverBg())));
+
+    auto *layout = new QVBoxLayout(menu);
+    layout->setContentsMargins(6, 6, 6, 6);
+    layout->setSpacing(2);
+
+    auto *create = new QPushButton(QStringLiteral("创建群聊"), menu);
+    auto *add = new QPushButton(QStringLiteral("添加好友"), menu);
+    create->setFixedHeight(34);
+    add->setFixedHeight(34);
+    layout->addWidget(create);
+    layout->addWidget(add);
+
+    connect(create, &QPushButton::clicked, this, [this, menu]()
+    {
+        menu->close();
+        on_btnCreateGroup_clicked();
+    });
+    connect(add, &QPushButton::clicked, this, [this, menu]()
+    {
+        menu->close();
+        openAddFriendDialog();
+    });
+
+    m_quick_add_menu = menu;
+    const QPoint pos = ui->btnQuickAdd->mapToGlobal(QPoint(0, ui->btnQuickAdd->height() + 4));
+    menu->move(pos);
+    menu->show();
+}
+
+void MainWindow::openAddFriendDialog()
+{
+    if (!m_add_friend_dialog)
+    {
+        m_add_friend_dialog = new AddFriendDialog(m_sc, this);
+        connect(m_add_friend_dialog, &QObject::destroyed, this, [this]()
+        {
+            m_add_friend_dialog = nullptr;
+        });
+    }
+    m_add_friend_dialog->show();
+    m_add_friend_dialog->raise();
+    m_add_friend_dialog->activateWindow();
+}
+
 void MainWindow::on_btnChat_clicked()
 {
-    ui->stackList->setMaximumWidth(ChatListWidth);
-    ui->editSearch->setMaximumWidth(ChatListWidth);
-    ui->stackList->setCurrentIndex(0);
+    switchListPage(0);
 }
 
 void MainWindow::on_btnContacts_clicked()
 {
-    ui->stackList->setMaximumWidth(ContactsWidth);
-    ui->editSearch->setMaximumWidth(ContactsWidth);
-    ui->stackList->setCurrentIndex(1);
+    switchListPage(1);
 }
 
 // ---------------------------------------------------------------- 添加好友
-
-void MainWindow::on_btnAddFriend_clicked()
-{
-    ui->stackList->setCurrentIndex(2);          // page_add
-    ui->labelAddHint->setText(QStringLiteral("按账号或昵称搜索，选中后发送申请"));
-    ui->editAddSearch->setFocus();
-    ui->editAddSearch->selectAll();
-}
-
-void MainWindow::on_btnAddBack_clicked()
-{
-    ui->stackList->setCurrentIndex(1);
-}
-
-void MainWindow::on_btnAddSearch_clicked()
-{
-    const QString keyword = ui->editAddSearch->text().trimmed();
-    if (keyword.isEmpty())
-    {
-        ui->labelAddHint->setText(QStringLiteral("请先输入账号或昵称"));
-        return;
-    }
-
-    ui->listAddResult->clear();
-    ui->labelAddHint->setText(QStringLiteral("搜索中…"));
-
-    Protocol::FriendSearchRequest req;
-    req.keyword = keyword;
-    m_sc->sendMessage(Protocol::MessageType::Friend_search, req.toJson());
-}
-
-void MainWindow::on_btnAddRequest_clicked()
-{
-    QListWidgetItem *item = ui->listAddResult->currentItem();
-    if (!item || !(item->flags() & Qt::ItemIsEnabled))
-    {
-        ui->labelAddHint->setText(QStringLiteral("按账号或昵称搜索，选中后发送申请"));
-        return;
-    }
-
-    Protocol::FriendRequestMsg req;
-    req.to_id = item->data(RoleId).toLongLong();
-        req.message = QStringLiteral("%1 想加你为好友").arg(m_my_info.nickname);
-    m_sc->sendMessage(Protocol::MessageType::Friend_request, req.toJson());
-
-    ui->labelAddHint->setText(QStringLiteral("请先输入账号或昵称"));
-}
 
 void MainWindow::on_btnSend_clicked()
 {
@@ -1751,10 +2518,10 @@ void MainWindow::on_btnSend_clicked()
     ui->editInput->clear();
 }
 
-void MainWindow::sendMessageBody(const QString &body, int kind)
+TextBubble *MainWindow::sendMessageBody(const QString &body, int kind)
 {
     if (m_current_peer_id <= 0)
-        return;
+        return nullptr;
 
     // 群消息判定：除了当前会话类型，再看一眼这个 id 是不是已知群。
     // 会话类型万一没同步（比如从历史恢复、或建群后切了页面），也不会把群消息当私聊发出去
@@ -1800,7 +2567,7 @@ void MainWindow::sendMessageBody(const QString &body, int kind)
                                        m_my_info.uid);
         trackPendingSend(pending, bubble);
         updateConversationPreview(m_current_conv_key, previewText(body, kind), now.toString("HH:mm"));
-        return;
+        return bubble;
     }
 
     // 生成消息气泡：自己发的一定跟到底，即使用户之前翻到了上面
@@ -1814,14 +2581,15 @@ void MainWindow::sendMessageBody(const QString &body, int kind)
         const int read_state = static_cast<int>(Protocol::MessageState::Read);
 
         m_store.saveOutgoing(peer_type, m_current_peer_id, body, ts, QString(), read_state, kind);
-        addBubble(m_my_info.nickname, body, true, now, read_state, m_my_info.avatar, kind);
+        TextBubble *self_bubble =
+            addBubble(m_my_info.nickname, body, true, now, read_state, m_my_info.avatar, kind);
 
         // 接收方（左侧）：同一条消息作为"收到"的那一条
         m_store.saveMessage(peer_type, m_current_peer_id, false, body, ts, 0, QString(), kind);
         addBubble(m_my_info.nickname, body, false, now, StateNone, m_my_info.avatar, kind);
 
         updateConversationPreview(m_current_conv_key, previewText(body, kind), now.toString("HH:mm"));
-        return;
+        return self_bubble;
     }
 
     Protocol::SingleChatRequest req;
@@ -1849,12 +2617,26 @@ void MainWindow::sendMessageBody(const QString &body, int kind)
     trackPendingSend(pending, bubble);
 
     updateConversationPreview(m_current_conv_key, previewText(body, kind), now.toString("HH:mm"));
+    return bubble;
 }
 
 QString MainWindow::previewText(const QString &body, int kind) const
 {
     if (kind == 1)
         return QStringLiteral("[图片]");
+
+    if (kind == 2)
+    {
+        const QJsonObject meta = QJsonDocument::fromJson(body.toUtf8()).object();
+        const QString name = meta.value(QStringLiteral("name")).toString();
+        if (name.endsWith(QStringLiteral(".jpg"), Qt::CaseInsensitive)
+            || name.endsWith(QStringLiteral(".jpeg"), Qt::CaseInsensitive)
+            || name.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive)
+            || name.endsWith(QStringLiteral(".gif"), Qt::CaseInsensitive)
+            || name.endsWith(QStringLiteral(".webp"), Qt::CaseInsensitive))
+            return QStringLiteral("[图片]");
+        return name.isEmpty() ? QStringLiteral("[文件]") : QStringLiteral("[文件] %1").arg(name);
+    }
 
     return body;
 }
@@ -1913,7 +2695,6 @@ void MainWindow::sendImage(QImage img)
 
     m_upload_bytes = bytes;
     m_upload_name = QStringLiteral("图片_%1.jpg").arg(QDateTime::currentDateTime().toString("HHmmss"));
-    m_download_kinds[QStringLiteral("pending")] = QStringLiteral("image");
 
     Protocol::FileUploadBegin req;
     req.name = m_upload_name;
@@ -1923,6 +2704,45 @@ void MainWindow::sendImage(QImage img)
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    // Frameless 窗口在部分 Windows/Qt 组合下拿不到原生缩放循环，
+    // 这里再提供一套基于鼠标事件的边缘缩放兜底。
+    if (m_detail_window && m_detail_window->isVisible())
+    {
+        if (event->type() == QEvent::MouseButtonPress)
+        {
+            auto *clicked = qobject_cast<QWidget *>(watched);
+            bool resize_click = false;
+            if (m_size_grip
+                && (clicked == m_size_grip || (clicked && m_size_grip->isAncestorOf(clicked))))
+            {
+                resize_click = true;
+            }
+            if (auto *me = dynamic_cast<QMouseEvent *>(event))
+            {
+                const QPoint local = mapFromGlobal(me->globalPosition().toPoint());
+                const int edge = 10;
+                if (local.x() >= 0 && local.x() < width()
+                    && local.y() >= 0 && local.y() < height()
+                    && (local.x() < edge || local.x() > width() - edge
+                        || local.y() < edge || local.y() > height() - edge))
+                {
+                    resize_click = true;
+                }
+            }
+            if (!resize_click && clicked && !m_detail_window->isAncestorOf(clicked)
+                && clicked->window() != m_detail_window)
+            {
+                closeDetailWindow();
+            }
+        }
+    }
+
+    if (watched == this && m_detail_window && m_detail_window->isVisible()
+        && (event->type() == QEvent::Move || event->type() == QEvent::Resize))
+    {
+        m_detail_window->reposition(ui->scrollMsgs);
+    }
+
     if (watched == ui->editInput && event->type() == QEvent::KeyPress)
     {
         auto *key = static_cast<QKeyEvent *>(event);
@@ -1939,6 +2759,12 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
                 }
             }
         }
+    }
+
+    if ((watched == ui->scrollMsgs || watched == ui->scrollMsgs->viewport())
+        && (event->type() == QEvent::Wheel || event->type() == QEvent::Enter))
+    {
+        showChatScrollBar();
     }
 
     return QWidget::eventFilter(watched, event);
@@ -2017,45 +2843,58 @@ void MainWindow::buildEmojiPanel()
         QStringLiteral("😉"), QStringLiteral("😍"), QStringLiteral("🥰"), QStringLiteral("😘"),
         QStringLiteral("😜"), QStringLiteral("😝"), QStringLiteral("🤪"), QStringLiteral("🤨"),
         QStringLiteral("😎"), QStringLiteral("🥳"), QStringLiteral("😏"), QStringLiteral("😒"),
-        QStringLiteral("😏"), QStringLiteral("😒"), QStringLiteral("😞"), QStringLiteral("😔"),
-        QStringLiteral("😟"), QStringLiteral("😕"), QStringLiteral("🙁"), QStringLiteral("😣"),
-        QStringLiteral("😖"), QStringLiteral("😫"), QStringLiteral("😩"), QStringLiteral("🥺"),
-        QStringLiteral("😢"), QStringLiteral("😭"), QStringLiteral("😤"), QStringLiteral("😠"),
-        QStringLiteral("😡"), QStringLiteral("🤯"), QStringLiteral("😳"), QStringLiteral("😱"),
-        QStringLiteral("😨"), QStringLiteral("😰"), QStringLiteral("😥"), QStringLiteral("🤗"),
+        QStringLiteral("😞"), QStringLiteral("😔"), QStringLiteral("😟"), QStringLiteral("😕"),
+        QStringLiteral("🙁"), QStringLiteral("😣"), QStringLiteral("😖"), QStringLiteral("😫"),
+        QStringLiteral("😩"), QStringLiteral("🥺"), QStringLiteral("😢"), QStringLiteral("😭"),
+        QStringLiteral("😤"), QStringLiteral("😠"), QStringLiteral("😡"), QStringLiteral("🤯"),
+        QStringLiteral("😳"), QStringLiteral("😱"), QStringLiteral("😨"), QStringLiteral("😰"),
         QStringLiteral("🤔"), QStringLiteral("🤭"), QStringLiteral("🤫"), QStringLiteral("🤥"),
         QStringLiteral("😴"), QStringLiteral("🤤"), QStringLiteral("😷"), QStringLiteral("🤒"),
-        QStringLiteral("👍"), QStringLiteral("👎"), QStringLiteral("👌"), QStringLiteral("✌️"),
         QStringLiteral("👍"), QStringLiteral("👎"), QStringLiteral("👌"), QStringLiteral("✌️"),
         QStringLiteral("🙌"), QStringLiteral("🙏"), QStringLiteral("💪"), QStringLiteral("👋"),
         QStringLiteral("❤️"), QStringLiteral("💔"), QStringLiteral("💯"), QStringLiteral("🔥"),
         QStringLiteral("🐶"), QStringLiteral("🎉"), QStringLiteral("🎁"), QStringLiteral("🌹"),
         QStringLiteral("🍺"), QStringLiteral("☕"), QStringLiteral("🍚"), QStringLiteral("🌙"),
-        QStringLiteral("🐶"), QStringLiteral("🐱"), QStringLiteral("🐷"), QStringLiteral("🐔"),
+        QStringLiteral("🐱"), QStringLiteral("🐷"), QStringLiteral("🐔"),
     };
 
     m_emoji_panel = new QWidget(this, Qt::Popup);
     m_emoji_panel->setObjectName(QStringLiteral("emojiPanel"));
-    m_emoji_panel->setStyleSheet(QStringLiteral(
-        "QWidget { background:#ffffff; border:1px solid #e0e0e0; }"));
+    m_emoji_panel->setFixedSize(236, 210);
 
-    auto *grid = new QGridLayout(m_emoji_panel);
+    auto *panel_layout = new QVBoxLayout(m_emoji_panel);
+    panel_layout->setContentsMargins(1, 1, 1, 1);
+    panel_layout->setSpacing(0);
+
+    auto *scroll = new QScrollArea(m_emoji_panel);
+    scroll->setObjectName(QStringLiteral("emojiScroll"));
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    scroll->setAlignment(Qt::AlignTop);
+    panel_layout->addWidget(scroll);
+
+    auto *content = new QWidget;
+    content->setObjectName(QStringLiteral("emojiContent"));
+    auto *grid = new QGridLayout(content);
     grid->setContentsMargins(6, 6, 6, 6);
-    grid->setSpacing(1);
+    grid->setSpacing(2);
+    grid->setAlignment(Qt::AlignTop);
+    grid->setSizeConstraint(QLayout::SetMinAndMaxSize);
 
     QFont emoji_font(QStringLiteral("Segoe UI Emoji"));
-    emoji_font.setPointSize(14);
+    emoji_font.setPointSize(12);
 
+    constexpr int kColumns = 7;
     int index = 0;
     for (const QString &e : emojis)
     {
-        auto *btn = new QToolButton(m_emoji_panel);
+        auto *btn = new QToolButton(content);
         btn->setText(e);
         btn->setFont(emoji_font);
         btn->setAutoRaise(true);
-        btn->setFixedSize(32, 32);
-        btn->setStyleSheet(QStringLiteral("QToolButton { border:none; }"
-                                          "QToolButton:hover { background:#eef3ff; border-radius:4px; }"));
+        btn->setFixedSize(28, 28);
 
         connect(btn, &QToolButton::clicked, this, [this, e]()
         {
@@ -2064,48 +2903,48 @@ void MainWindow::buildEmojiPanel()
             ui->editInput->setTextCursor(cursor);
         });
 
-        grid->addWidget(btn, index / 8, index % 8);
+        grid->addWidget(btn, index / kColumns, index % kColumns);
         ++index;
     }
+
+    scroll->setWidget(content);
+    applyTheme();
 }
 
 
 void MainWindow::ensureGroupRequestEntry()
 {
-    for (int i = 0; i < ui->listGroups->count(); ++i)
-    {
-        if (ui->listGroups->item(i)->data(RoleId).toLongLong() == GroupRequestEntryId)
-            return;
-    }
+    if (m_group_model->indexOf(static_cast<int>(ContactType::Group), GroupRequestEntryId).isValid())
+        return;
 
-    auto *entry = new QListWidgetItem(ui->listGroups);
-    entry->setData(RoleId, GroupRequestEntryId);
-    entry->setData(RoleType, static_cast<int>(ContactType::Group));
-    entry->setSizeHint(QSize(0, 44));
-    entry->setForeground(QColor(0x33, 0x66, 0xaa));
-    ui->listGroups->insertItem(0, ui->listGroups->takeItem(ui->listGroups->count() - 1));
-
+    ContactEntry entry;
+    entry.type = static_cast<int>(ContactType::Group);
+    entry.id = GroupRequestEntryId;
+    entry.name = QStringLiteral("群组申请");
+    entry.request = true;
+    m_group_model->addFront(entry);
     updateGroupRequestEntry();
 }
 
 void MainWindow::updateGroupRequestEntry()
 {
-    for (int i = 0; i < ui->listGroups->count(); ++i)
-    {
-        QListWidgetItem *it = ui->listGroups->item(i);
-        if (it->data(RoleId).toLongLong() != GroupRequestEntryId)
-            continue;
-
-        const int n = m_pending_group_requests.size();
-        it->setToolTip(n > 0 ? QStringLiteral("有 %1 条待处理的群组申请").arg(n)
-                             : QStringLiteral("暂无新的群组申请"));
+    const QModelIndex idx =
+        m_group_model->indexOf(static_cast<int>(ContactType::Group), GroupRequestEntryId);
+    if (!idx.isValid())
         return;
-    }
+
+    ContactEntry entry = m_group_model->at(idx.row());
+    const int n = m_pending_group_requests.size();
+    entry.name = n > 0 ? QStringLiteral("群组申请（%1）").arg(n) : QStringLiteral("群组申请");
+    entry.badge = n;
+    entry.subtitle = n > 0 ? QStringLiteral("有 %1 条待处理").arg(n)
+                           : QStringLiteral("暂无新的群组申请");
+    m_group_model->update(entry.type, entry.id, entry);
 }
 
 void MainWindow::rebuildGroupColumn(const QList<Protocol::GroupInfo> &groups)
 {
-    ui->listGroups->clear();
+    m_group_model->clear();
     ensureGroupRequestEntry();
 
     for (const auto &g : groups)
@@ -2114,17 +2953,22 @@ void MainWindow::rebuildGroupColumn(const QList<Protocol::GroupInfo> &groups)
         m_group_owners[g.group_id] = g.owner_id;
         m_group_member_counts[g.group_id] = g.member_count;
         m_group_profile_versions[g.group_id] = g.profile_version;
+        if (m_store.isOpen())
+            m_group_remarks[g.group_id] = m_store.groupRemark(g.group_id);
+        const QString display = groupDisplayName(g.group_id);
+        if (m_detail_group_id == g.group_id && m_group_detail)
+            m_group_detail->setGroupRemark(m_group_remarks.value(g.group_id));
 
         if (m_conversations.contains(conversationKey(ContactType::Group, g.group_id)))
-            updateContactName(ContactType::Group, g.group_id, g.name);
+            updateContactName(ContactType::Group, g.group_id, display);
 
-        auto *item = new QListWidgetItem(QStringLiteral("%1（%2 人）").arg(g.name).arg(g.member_count),
-                                         ui->listGroups);
-        item->setData(RoleId, g.group_id);
-        item->setData(RoleType, static_cast<int>(ContactType::Group));
-        item->setData(RoleName, g.name);
-        item->setSizeHint(QSize(0, 44));
+        addContact(ContactType::Group, g.group_id, display,
+                   QStringLiteral("%1 位成员").arg(g.member_count), QString());
     }
+
+    if (groups.isEmpty())
+        addContact(ContactType::Group, 0, QStringLiteral("还没有群聊"), QString(),
+                   QString(), false, false, 0, false, true);
 }
 
 void MainWindow::refreshGroupRequestList()
@@ -2170,28 +3014,16 @@ void MainWindow::on_btnCreateGroup_clicked()
     m_sc->sendMessage(Protocol::MessageType::Group_create, req.toJson());
 }
 
-void MainWindow::on_btnJoinGroup_clicked()
+void MainWindow::on_listGroups_clicked(const QModelIndex &index)
 {
-    bool ok = false;
-    const int group_id = QInputDialog::getInt(this, QStringLiteral("加入群聊"),
-                                              QStringLiteral("输入 6 位群号："),
-                                              100000, 100000, 999999, 1, &ok);
-    if (!ok)
+    if (!index.isValid())
         return;
 
-    Protocol::GroupSearchRequest req;
-    req.group_id = group_id;
-    m_sc->sendMessage(Protocol::MessageType::Group_search, req.toJson());
-}
-
-void MainWindow::on_listGroups_itemClicked(QListWidgetItem *item)
-{
-    if (!item || !(item->flags() & Qt::ItemIsEnabled))
+    const ContactEntry entry = m_group_model->at(index.row());
+    if (entry.empty)
         return;
 
-    const qint64 id = item->data(RoleId).toLongLong();
-
-    if (id == GroupRequestEntryId)
+    if (entry.id == GroupRequestEntryId)
     {
         ui->stackList->setCurrentIndex(4);      // page_group_requests
         refreshGroupRequestList();
@@ -2199,7 +3031,7 @@ void MainWindow::on_listGroups_itemClicked(QListWidgetItem *item)
         return;
     }
 
-    openConversation(ContactType::Group, id, item->data(RoleName).toString());
+    openConversation(ContactType::Group, entry.id, entry.name);
 }
 
 void MainWindow::on_btnGroupRequestsBack_clicked()
@@ -2265,10 +3097,15 @@ void MainWindow::on_listChats_customContextMenuRequested(const QPoint &pos)
 
     // 仿微信：白底、无图标的小弹窗
     QMenu menu(this);
+    const AppTheme &menu_theme = AppTheme::instance();
     menu.setStyleSheet(QStringLiteral(
-        "QMenu { background:#ffffff; border:1px solid #e5e5e5; padding:4px; }"
-        "QMenu::item { padding:7px 28px 7px 16px; color:#333333; }"
-        "QMenu::item:selected { background:#f2f2f2; }"));
+        "QMenu { background:%1; border:1px solid %2; padding:4px; }"
+        "QMenu::item { padding:7px 28px 7px 16px; color:%3; }"
+        "QMenu::item:selected { background:%4; }")
+        .arg(menu_theme.css(menu_theme.panelBg()),
+             menu_theme.css(menu_theme.borderColor()),
+             menu_theme.css(menu_theme.textPrimary()),
+             menu_theme.css(menu_theme.hoverBg())));
 
     QAction *del = menu.addAction(QStringLiteral("删除消息"));
 
@@ -2323,17 +3160,24 @@ void MainWindow::openGroupDetail()
     m_group_detail->setGroup(m_detail_group_id, m_my_info.uid);
     m_group_detail->setGroupInfo(name, m_group_owners.value(m_detail_group_id),
                                  m_group_member_counts.value(m_detail_group_id));
+    const QString remark = m_store.isOpen()
+                               ? m_store.groupRemark(m_detail_group_id)
+                               : m_group_remarks.value(m_detail_group_id);
+    m_group_remarks[m_detail_group_id] = remark;
+    m_group_detail->setGroupRemark(remark);
     m_group_detail->setMyNickname(m_my_group_nicknames.value(m_detail_group_id,
                                                              m_my_info.nickname));
 
-    ui->stackChat->setCurrentIndex(GroupDetailPageIndex);
+    m_detail_window->setCurrentPage(m_group_detail);
+    m_detail_window->showAt(ui->scrollMsgs);
     requestGroupDetail(m_detail_group_id);
 }
 
 void MainWindow::closeGroupDetail()
 {
     m_detail_group_id = 0;
-    ui->stackChat->setCurrentIndex(ChatPageIndex);
+    if (m_detail_window)
+        m_detail_window->hide();
     ui->editInput->setFocus();
 }
 
@@ -2364,14 +3208,14 @@ void MainWindow::openFriendDetail()
     if (m_store.userProfile(m_detail_friend_id, profile))
     {
         account = profile.account;
-        nickname = profile.nickname;
+        nickname = profile.remark.isEmpty() ? profile.nickname : profile.remark;
         avatar = profile.avatar;
     }
     else if (m_friends.contains(m_detail_friend_id))
     {
         const Protocol::FriendInfo &f = m_friends[m_detail_friend_id];
         account = f.account;
-        nickname = f.nickname;
+        nickname = f.remark.isEmpty() ? f.nickname : f.remark;
         avatar = f.avatar;
     }
     else
@@ -2382,14 +3226,34 @@ void MainWindow::openFriendDetail()
     }
 
     m_friend_detail->setFriend(m_detail_friend_id, account, nickname, avatar);
-    ui->stackChat->setCurrentIndex(FriendDetailPageIndex);
+    Protocol::FriendInfo detail_profile;
+    bool have_detail = m_store.userProfile(m_detail_friend_id, detail_profile);
+    if (!have_detail && m_friends.contains(m_detail_friend_id))
+    {
+        detail_profile = m_friends.value(m_detail_friend_id);
+        have_detail = true;
+    }
+    if (have_detail)
+        m_friend_detail->setProfileDetails(detail_profile.signature, detail_profile.remark,
+                                           detail_profile.muted, detail_profile.blocked);
+    m_detail_window->setCurrentPage(m_friend_detail);
+    m_detail_window->showAt(ui->scrollMsgs);
 }
 
 void MainWindow::closeFriendDetail()
 {
     m_detail_friend_id = 0;
-    ui->stackChat->setCurrentIndex(ChatPageIndex);
+    if (m_detail_window)
+        m_detail_window->hide();
     ui->editInput->setFocus();
+}
+
+void MainWindow::closeDetailWindow()
+{
+    m_detail_friend_id = 0;
+    m_detail_group_id = 0;
+    if (m_detail_window)
+        m_detail_window->hide();
 }
 
 void MainWindow::onDeleteFriend(qint64 uid)
@@ -2451,6 +3315,7 @@ void MainWindow::showGroupMemberInfo(qint64 user_id)
 
     const Protocol::GroupMemberInfo m = m_group_members.value(user_id);
     const QString shown = m.group_nickname.isEmpty() ? m.nickname : m.group_nickname;
+    const AppTheme &theme = AppTheme::instance();
 
     QDialog dlg(this);
     dlg.setWindowTitle(QStringLiteral("成员资料"));
@@ -2468,19 +3333,22 @@ void MainWindow::showGroupMemberInfo(qint64 user_id)
     auto *name = new QLabel(&dlg);
     name->setText(shown.isEmpty() ? m.account : shown);
     name->setAlignment(Qt::AlignCenter);
-    name->setStyleSheet(QStringLiteral("font-size:16px; font-weight:600; color:#222222;"));
+    name->setStyleSheet(QStringLiteral("font-size:16px; font-weight:600; color:%1;")
+                            .arg(theme.css(theme.textPrimary())));
     layout->addWidget(name);
 
-    auto add_line = [&layout, &dlg](const QString &key, const QString &value)
+    auto add_line = [&layout, &dlg, &theme](const QString &key, const QString &value)
     {
         auto *row = new QHBoxLayout;
 
         auto *k = new QLabel(key, &dlg);
-        k->setStyleSheet(QStringLiteral("color:#888888; font-size:12px;"));
+        k->setStyleSheet(QStringLiteral("color:%1; font-size:12px;")
+                             .arg(theme.css(theme.textSecondary())));
         k->setFixedWidth(64);
 
         auto *v = new QLabel(value, &dlg);
-        v->setStyleSheet(QStringLiteral("color:#333333; font-size:13px;"));
+        v->setStyleSheet(QStringLiteral("color:%1; font-size:13px;")
+                             .arg(theme.css(theme.textPrimary())));
         v->setTextInteractionFlags(Qt::TextSelectableByMouse);
         v->setWordWrap(true);
 
@@ -2492,6 +3360,8 @@ void MainWindow::showGroupMemberInfo(qint64 user_id)
     add_line(QStringLiteral("账号"), m.account);
     add_line(QStringLiteral("昵称"), m.nickname);
     add_line(QStringLiteral("群昵称"), m.group_nickname);
+    add_line(QStringLiteral("签名"), m.signature);
+    add_line(QStringLiteral("状态"), m.online ? QStringLiteral("在线") : QStringLiteral("离线"));
     add_line(QStringLiteral("身份"), m.is_owner ? QStringLiteral("群主") : QStringLiteral("成员"));
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dlg);
@@ -2507,34 +3377,22 @@ void MainWindow::onGroupNameSubmitted(const QString &name)
     if (m_detail_group_id <= 0)
         return;
 
-    const QString trimmed = name.trimmed();
-    if (trimmed.isEmpty())
-    {
-        m_group_detail->setGroupNameError(QStringLiteral("群名称不能为空"));
-        return;
-    }
-    if (trimmed.size() > 20)
-    {
-        m_group_detail->setGroupNameError(QStringLiteral("群名称最多 20 个字"));
-        return;
-    }
-    if (trimmed == m_group_names.value(m_detail_group_id))
-    {
-        m_group_detail->endGroupNameEdit();
-        return;
-    }
+    const QString remark = name.trimmed();
+    m_group_remarks[m_detail_group_id] = remark;
+    if (m_store.isOpen())
+        m_store.setGroupRemark(m_detail_group_id, remark);
 
-    Protocol::GroupRenameRequest req;
-    req.group_id = m_detail_group_id;
-    req.name = trimmed;
+    m_group_detail->setGroupRemark(remark);
+    m_group_detail->endGroupNameEdit();
+    m_group_detail->showStatus(remark.isEmpty()
+                                   ? QStringLiteral("群备注已清除")
+                                   : QStringLiteral("群备注已保存"));
 
-    if (m_sc->sendMessage(Protocol::MessageType::Group_rename, req.toJson()).isEmpty())
-    {
-        m_group_detail->setGroupNameError(QStringLiteral("未连接服务器，修改没有发出去"));
-        return;
-    }
-
-    m_group_detail->setGroupNameHint(QStringLiteral("正在保存…"));
+    const QString display = groupDisplayName(m_detail_group_id);
+    updateContactName(ContactType::Group, m_detail_group_id, display);
+    updateGroupListText(m_detail_group_id);
+    if (m_current_peer_type == ContactType::Group && m_current_peer_id == m_detail_group_id)
+        ui->labelChatTitle->setText(display);
 }
 
 void MainWindow::onMyNicknameSubmitted(const QString &nickname)
@@ -2692,18 +3550,16 @@ void MainWindow::inviteFriendsToGroup()
 
 void MainWindow::updateGroupListText(qint64 group_id)
 {
-    const QString name = m_group_names.value(group_id);
+    const QString name = groupDisplayName(group_id);
     const int count = m_group_member_counts.value(group_id, 0);
 
-    for (int i = 0; i < ui->listGroups->count(); ++i)
+    const ContactEntry old = m_group_model->entryOf(static_cast<int>(ContactType::Group), group_id);
+    if (old.id == group_id)
     {
-        QListWidgetItem *item = ui->listGroups->item(i);
-        if (item->data(RoleId).toLongLong() != group_id)
-            continue;
-
-        item->setData(RoleName, name);
-        item->setText(count > 0 ? QStringLiteral("%1（%2 人）").arg(name).arg(count) : name);
-        break;
+        ContactEntry updated = old;
+        updated.name = name;
+        updated.subtitle = QStringLiteral("%1 位成员").arg(count);
+        m_group_model->update(updated.type, updated.id, updated);
     }
 }
 
@@ -2716,7 +3572,7 @@ void MainWindow::showConnectionBanner(const QString &text, const QString &color)
     m_connection_banner->setStyleSheet(
         QStringLiteral("background:%1; color:#333; font-size:12px; padding:4px;").arg(color));
     m_connection_banner->setText(text);
-    m_connection_banner->setGeometry(0, 0, width(), 30);
+    m_connection_banner->setGeometry(0, 37, width(), 30);
     m_connection_banner->show();
     m_connection_banner->raise();
 }
@@ -2725,5 +3581,46 @@ void MainWindow::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
     if (m_connection_banner)
-        m_connection_banner->setGeometry(0, 0, width(), 30);
+        m_connection_banner->setGeometry(0, 37, width(), 30);
+    if (m_title_bar)
+        m_title_bar->setGeometry(1, 1, qMax(0, width() - 2), 36);
+    if (m_size_grip)
+    {
+        m_size_grip->move(width() - 20, height() - 20);
+        m_size_grip->setVisible(!isMaximized());
+        m_size_grip->raise();
+    }
+}
+
+void MainWindow::changeEvent(QEvent *event)
+{
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange && m_title_bar)
+        m_title_bar->setMaximized(isMaximized());
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent *event)
+{
+    if (event->mimeData()->hasUrls())
+        event->acceptProposedAction();
+}
+
+void MainWindow::dropEvent(QDropEvent *event)
+{
+    if (m_current_peer_id <= 0)
+        return;
+
+    for (const QUrl &url : event->mimeData()->urls())
+    {
+        const QString path = url.toLocalFile();
+        if (path.isEmpty())
+            continue;
+        QImage img(path);
+        if (!img.isNull())
+        {
+            sendImage(img);
+            event->acceptProposedAction();
+            return;
+        }
+    }
 }

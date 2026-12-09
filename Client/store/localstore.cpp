@@ -90,7 +90,8 @@ bool LocalStore::open(qint64 uid)
 }
 
 bool LocalStore::saveAccountInfo(qint64 uid, const QString &account,
-                                 const QString &nickname, const QString &avatar)
+                                 const QString &nickname, const QString &avatar,
+                                 const QString &signature)
 {
     if (uid <= 0)
         return false;
@@ -104,6 +105,7 @@ bool LocalStore::saveAccountInfo(qint64 uid, const QString &account,
     obj[QStringLiteral("account")] = account;
     obj[QStringLiteral("nickname")] = nickname;
     obj[QStringLiteral("avatar")] = avatar;
+    obj[QStringLiteral("signature")] = signature;
     obj[QStringLiteral("updated_at")] = static_cast<double>(QDateTime::currentMSecsSinceEpoch());
 
     QSaveFile file(dir + QStringLiteral("/account.json"));
@@ -240,6 +242,11 @@ bool LocalStore::initSchema()
         "account TEXT NOT NULL DEFAULT '',"
         "nickname TEXT NOT NULL DEFAULT '',"
         "avatar TEXT NOT NULL DEFAULT '',"
+        "signature TEXT NOT NULL DEFAULT '',"
+        "online INTEGER NOT NULL DEFAULT 0,"
+        "remark TEXT NOT NULL DEFAULT '',"
+        "muted INTEGER NOT NULL DEFAULT 0,"
+        "blocked INTEGER NOT NULL DEFAULT 0,"
         "updated_at INTEGER NOT NULL DEFAULT 0);";
     if (!q.exec(profileSql))
     {
@@ -254,10 +261,40 @@ bool LocalStore::initSchema()
         "owner_id INTEGER NOT NULL DEFAULT 0,"
         "member_count INTEGER NOT NULL DEFAULT 0,"
         "profile_version INTEGER NOT NULL DEFAULT 0,"
+        "remark TEXT NOT NULL DEFAULT '',"
         "updated_at INTEGER NOT NULL DEFAULT 0);";
     if (!q.exec(groupInfoSql))
     {
         qCritical() << "创建 group_info 表失败:" << q.lastError().text();
+        return false;
+    }
+
+    {
+        QSqlQuery info(db);
+        bool has_remark = false;
+        if (info.exec(QStringLiteral("PRAGMA table_info(group_info);")))
+        {
+            while (info.next())
+                if (info.value(1).toString() == QStringLiteral("remark"))
+                    has_remark = true;
+        }
+        if (!has_remark
+            && !q.exec(QStringLiteral("ALTER TABLE group_info ADD COLUMN remark TEXT NOT NULL DEFAULT '';")))
+            qWarning() << "group_info 添加 remark 字段失败:" << q.lastError().text();
+    }
+
+    const QString systemSql =
+        "CREATE TABLE IF NOT EXISTS system_messages("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "kind TEXT NOT NULL DEFAULT '',"
+        "from_id INTEGER NOT NULL DEFAULT 0,"
+        "title TEXT NOT NULL DEFAULT '',"
+        "body TEXT NOT NULL DEFAULT '',"
+        "ts INTEGER NOT NULL DEFAULT 0,"
+        "is_read INTEGER NOT NULL DEFAULT 0);";
+    if (!q.exec(systemSql))
+    {
+        qCritical() << "创建 system_messages 表失败:" << q.lastError().text();
         return false;
     }
 
@@ -268,6 +305,8 @@ bool LocalStore::initSchema()
         "account  TEXT NOT NULL DEFAULT '',"
         "nickname TEXT NOT NULL DEFAULT '',"
         "avatar   TEXT NOT NULL DEFAULT '',"
+        "signature TEXT NOT NULL DEFAULT '',"
+        "online   INTEGER NOT NULL DEFAULT 0,"
         "group_nickname TEXT NOT NULL DEFAULT '',"
         "is_owner INTEGER NOT NULL DEFAULT 0,"
         "active   INTEGER NOT NULL DEFAULT 1,"
@@ -564,19 +603,28 @@ bool LocalStore::upsertUserProfiles(const QList<Protocol::FriendInfo> &friends)
         return false;
 
     QSqlQuery q(db);
-    q.prepare("INSERT INTO user_profiles(uid, account, nickname, avatar, updated_at) "
-              "VALUES (?, ?, ?, ?, ?) "
+    q.prepare("INSERT INTO user_profiles(uid, account, nickname, avatar, signature, online, "
+              "remark, muted, blocked, updated_at) "
+              "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
               "ON CONFLICT(uid) DO UPDATE SET "
               "account = excluded.account, nickname = excluded.nickname, "
-              "avatar = excluded.avatar, updated_at = excluded.updated_at;");
+              "avatar = excluded.avatar, signature = excluded.signature, "
+              "online = excluded.online, remark = excluded.remark, "
+              "muted = excluded.muted, blocked = excluded.blocked, "
+              "updated_at = excluded.updated_at;");
 
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     for (const Protocol::FriendInfo &f : friends)
     {
         q.addBindValue(f.id);
-        q.addBindValue(f.account);
-        q.addBindValue(f.nickname);
-        q.addBindValue(f.avatar);
+        q.addBindValue(f.account.isNull() ? QStringLiteral("") : f.account);
+        q.addBindValue(f.nickname.isNull() ? QStringLiteral("") : f.nickname);
+        q.addBindValue(f.avatar.isNull() ? QStringLiteral("") : f.avatar);
+        q.addBindValue(f.signature.isNull() ? QStringLiteral("") : f.signature);
+        q.addBindValue(f.online ? 1 : 0);
+        q.addBindValue(f.remark.isNull() ? QStringLiteral("") : f.remark);
+        q.addBindValue(f.muted ? 1 : 0);
+        q.addBindValue(f.blocked ? 1 : 0);
         q.addBindValue(now);
         if (!q.exec())
         {
@@ -600,7 +648,8 @@ bool LocalStore::userProfile(qint64 uid, Protocol::FriendInfo &out) const
         return false;
 
     QSqlQuery q(db);
-    q.prepare("SELECT account, nickname, avatar FROM user_profiles WHERE uid = ?;");
+    q.prepare("SELECT account, nickname, avatar, signature, online, remark, muted, blocked "
+              "FROM user_profiles WHERE uid = ?;");
     q.addBindValue(uid);
     if (!q.exec() || !q.next())
         return false;
@@ -609,7 +658,113 @@ bool LocalStore::userProfile(qint64 uid, Protocol::FriendInfo &out) const
     out.account = q.value(0).toString();
     out.nickname = q.value(1).toString();
     out.avatar = q.value(2).toString();
+    out.signature = q.value(3).toString();
+    out.online = q.value(4).toInt() != 0;
+    out.remark = q.value(5).toString();
+    out.muted = q.value(6).toInt() != 0;
+    out.blocked = q.value(7).toInt() != 0;
     return true;
+}
+
+bool LocalStore::updateFriendSettings(qint64 uid, const QString &remark, bool muted, bool blocked)
+{
+    if (!m_open || uid <= 0)
+        return false;
+
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    if (!db.isOpen())
+        return false;
+
+    QSqlQuery q(db);
+    q.prepare("UPDATE user_profiles SET remark = ?, muted = ?, blocked = ? WHERE uid = ?;");
+    q.addBindValue(remark);
+    q.addBindValue(muted ? 1 : 0);
+    q.addBindValue(blocked ? 1 : 0);
+    q.addBindValue(uid);
+    return q.exec();
+}
+
+bool LocalStore::addSystemMessage(const QString &kind, qint64 from_id, const QString &title,
+                                  const QString &body, qint64 ts)
+{
+    if (!m_open)
+        return false;
+
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    if (!db.isOpen())
+        return false;
+
+    QSqlQuery q(db);
+    q.prepare("INSERT INTO system_messages(kind, from_id, title, body, ts, is_read) "
+              "VALUES (?, ?, ?, ?, ?, 0);");
+    q.addBindValue(kind);
+    q.addBindValue(from_id);
+    q.addBindValue(title);
+    q.addBindValue(body);
+    q.addBindValue(ts > 0 ? ts : QDateTime::currentMSecsSinceEpoch());
+    return q.exec();
+}
+
+QList<LocalSystemMessage> LocalStore::systemMessages(int limit) const
+{
+    QList<LocalSystemMessage> out;
+    if (!m_open)
+        return out;
+
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    if (!db.isOpen())
+        return out;
+
+    QSqlQuery q(db);
+    q.prepare("SELECT id, kind, from_id, title, body, ts, is_read "
+              "FROM system_messages ORDER BY ts DESC, id DESC LIMIT ?;");
+    q.addBindValue(qMax(1, limit));
+    if (!q.exec())
+        return out;
+
+    while (q.next())
+    {
+        LocalSystemMessage m;
+        m.id = q.value(0).toLongLong();
+        m.kind = q.value(1).toString();
+        m.from_id = q.value(2).toLongLong();
+        m.title = q.value(3).toString();
+        m.body = q.value(4).toString();
+        m.ts = q.value(5).toLongLong();
+        m.read = q.value(6).toInt() != 0;
+        out.append(m);
+    }
+    return out;
+}
+
+bool LocalStore::markSystemRead(qint64 id)
+{
+    if (!m_open || id <= 0)
+        return false;
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    QSqlQuery q(db);
+    q.prepare("UPDATE system_messages SET is_read = 1 WHERE id = ?;");
+    q.addBindValue(id);
+    return q.exec();
+}
+
+bool LocalStore::markAllSystemRead()
+{
+    if (!m_open)
+        return false;
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    QSqlQuery q(db);
+    return q.exec("UPDATE system_messages SET is_read = 1;");
+}
+
+int LocalStore::unreadSystemMessageCount() const
+{
+    if (!m_open)
+        return 0;
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    QSqlQuery q(db);
+    q.prepare("SELECT COUNT(*) FROM system_messages WHERE is_read = 0;");
+    return (q.exec() && q.next()) ? q.value(0).toInt() : 0;
 }
 
 bool LocalStore::upsertGroups(const QList<Protocol::GroupInfo> &groups)
@@ -636,7 +791,7 @@ bool LocalStore::upsertGroups(const QList<Protocol::GroupInfo> &groups)
     for (const Protocol::GroupInfo &g : groups)
     {
         q.addBindValue(g.group_id);
-        q.addBindValue(g.name);
+        q.addBindValue(g.name.isNull() ? QStringLiteral("") : g.name);
         q.addBindValue(g.owner_id);
         q.addBindValue(g.member_count);
         q.addBindValue(g.profile_version);
@@ -675,6 +830,34 @@ bool LocalStore::groupInfo(qint64 group_id, Protocol::GroupInfo &out) const
     out.member_count = q.value(2).toInt();
     out.profile_version = q.value(3).toInt();
     return true;
+}
+
+QString LocalStore::groupRemark(qint64 group_id) const
+{
+    if (!m_open || group_id <= 0)
+        return QString();
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    if (!db.isOpen())
+        return QString();
+    QSqlQuery q(db);
+    q.prepare("SELECT remark FROM group_info WHERE group_id = ?;");
+    q.addBindValue(group_id);
+    return (q.exec() && q.next()) ? q.value(0).toString() : QString();
+}
+
+bool LocalStore::setGroupRemark(qint64 group_id, const QString &remark)
+{
+    if (!m_open || group_id <= 0)
+        return false;
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    if (!db.isOpen())
+        return false;
+    QSqlQuery q(db);
+    q.prepare("UPDATE group_info SET remark = ?, updated_at = ? WHERE group_id = ?;");
+    q.addBindValue(remark);
+    q.addBindValue(QDateTime::currentMSecsSinceEpoch());
+    q.addBindValue(group_id);
+    return q.exec();
 }
 
 bool LocalStore::updateGroupInfo(qint64 group_id, const QString &name, qint64 owner_id,
@@ -723,20 +906,23 @@ bool LocalStore::replaceGroupProfiles(qint64 group_id, int version,
     QSqlQuery upsert(db);
     upsert.prepare(
         "INSERT INTO group_member_profiles"
-        "(group_id, user_id, account, nickname, avatar, group_nickname, is_owner, active) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, 1) "
+        "(group_id, user_id, account, nickname, avatar, signature, online, group_nickname, is_owner, active) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1) "
         "ON CONFLICT(group_id, user_id) DO UPDATE SET "
         "account = excluded.account, nickname = excluded.nickname, avatar = excluded.avatar, "
+        "signature = excluded.signature, online = excluded.online, "
         "group_nickname = excluded.group_nickname, is_owner = excluded.is_owner, active = 1;");
 
     for (const Protocol::GroupMemberInfo &m : members)
     {
         upsert.addBindValue(group_id);
         upsert.addBindValue(m.user_id);
-        upsert.addBindValue(m.account);
-        upsert.addBindValue(m.nickname);
-        upsert.addBindValue(m.avatar);
-        upsert.addBindValue(m.group_nickname);
+        upsert.addBindValue(m.account.isNull() ? QStringLiteral("") : m.account);
+        upsert.addBindValue(m.nickname.isNull() ? QStringLiteral("") : m.nickname);
+        upsert.addBindValue(m.avatar.isNull() ? QStringLiteral("") : m.avatar);
+        upsert.addBindValue(m.signature.isNull() ? QStringLiteral("") : m.signature);
+        upsert.addBindValue(m.online ? 1 : 0);
+        upsert.addBindValue(m.group_nickname.isNull() ? QStringLiteral("") : m.group_nickname);
         upsert.addBindValue(m.is_owner ? 1 : 0);
         if (!upsert.exec())
         {
@@ -773,7 +959,7 @@ bool LocalStore::groupMemberProfile(qint64 group_id, qint64 user_id,
         return false;
 
     QSqlQuery q(db);
-    q.prepare("SELECT account, nickname, avatar, group_nickname, is_owner "
+    q.prepare("SELECT account, nickname, avatar, signature, online, group_nickname, is_owner "
               "FROM group_member_profiles WHERE group_id = ? AND user_id = ?;");
     q.addBindValue(group_id);
     q.addBindValue(user_id);
@@ -784,8 +970,10 @@ bool LocalStore::groupMemberProfile(qint64 group_id, qint64 user_id,
     out.account = q.value(0).toString();
     out.nickname = q.value(1).toString();
     out.avatar = q.value(2).toString();
-    out.group_nickname = q.value(3).toString();
-    out.is_owner = q.value(4).toInt() != 0;
+    out.signature = q.value(3).toString();
+    out.online = q.value(4).toInt() != 0;
+    out.group_nickname = q.value(5).toString();
+    out.is_owner = q.value(6).toInt() != 0;
     return true;
 }
 

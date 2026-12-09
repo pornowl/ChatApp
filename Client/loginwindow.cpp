@@ -1,9 +1,16 @@
 #include "loginwindow.h"
 #include "ui_loginwindow.h"
 #include "passwordhash.h"
+#include "windowtitlebar.h"
+#include "theme.h"
+#include "windoweffects.h"
 
+#include <QGuiApplication>
 #include <QLabel>
 #include <QLineEdit>
+#include <QResizeEvent>
+#include <QScreen>
+#include <QTimer>
 
 
 LoginWindow::LoginWindow(ChatClient *sc, QWidget *parent)
@@ -12,7 +19,47 @@ LoginWindow::LoginWindow(ChatClient *sc, QWidget *parent)
 {
     ui->setupUi(this);
     ui->stackedWidget->setCurrentIndex(0);
-    this->setWindowTitle("my chat");
+
+    setWindowFlag(Qt::FramelessWindowHint, true);
+    setWindowTitle(QStringLiteral("MyChat"));
+    setWindowIcon(QIcon(QStringLiteral(":/app.ico")));
+    setMinimumSize(450, 380);
+    setMaximumSize(450, 380);
+    resize(450, 380);
+    ui->verticalLayout_2->setContentsMargins(1, 37, 1, 1);
+
+    m_title_bar = new WindowTitleBar(QStringLiteral("MyChat"), this);
+    m_title_bar->setMaximizeVisible(false);
+    m_title_bar->setDark(AppTheme::instance().isDark());
+    m_title_bar->setGeometry(1, 1, width() - 2, 36);
+    m_title_bar->raise();
+    connect(m_title_bar, &WindowTitleBar::minimizeRequested, this, &QWidget::showMinimized);
+    connect(m_title_bar, &WindowTitleBar::closeRequested, this, &QWidget::close);
+    connect(m_title_bar, &WindowTitleBar::themeToggleRequested, this, []
+    {
+        AppTheme::instance().toggle();
+    });
+    connect(&AppTheme::instance(), &AppTheme::modeChanged, this, [this](AppTheme::Mode mode)
+    {
+        m_title_bar->setDark(mode == AppTheme::Mode::Dark);
+        WindowEffects::apply(this, mode == AppTheme::Mode::Dark);
+    });
+
+    WindowEffects::apply(this, AppTheme::instance().isDark());
+
+    if (QScreen *screen = QGuiApplication::primaryScreen())
+    {
+        const QRect avail = screen->availableGeometry();
+        move(avail.center() - rect().center());
+    }
+    QTimer::singleShot(0, this, [this]()
+    {
+        if (QScreen *screen = QGuiApplication::primaryScreen())
+        {
+            const QRect avail = screen->availableGeometry();
+            move(avail.center() - rect().center());
+        }
+    });
 
     // 密码框掩码显示，界面上也不再出现明文
     ui->passwdLineEdit->setEchoMode(QLineEdit::Password);
@@ -85,6 +132,13 @@ LoginWindow::LoginWindow(ChatClient *sc, QWidget *parent)
 LoginWindow::~LoginWindow()
 {
     delete ui;
+}
+
+void LoginWindow::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    if (m_title_bar)
+        m_title_bar->setGeometry(1, 1, qMax(0, width() - 2), 36);
 }
 
 void LoginWindow::showLoginMessage(const QString &text, bool error)
@@ -271,6 +325,7 @@ void LoginWindow::onMessageReceived(const Protocol::MessageData &msg)
             self_info.account  = ui->accountLineEdit->text().trimmed();
             self_info.nickname = res->nickname;
             self_info.avatar   = res->avatar;
+            self_info.signature = res->signature;
 
             emit loginSucceeded(self_info);
             this->close();   // 配合 WA_DeleteOnClose 走 deleteLater，不在槽函数里销毁自己

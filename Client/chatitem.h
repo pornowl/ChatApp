@@ -6,6 +6,8 @@
 #include <QPixmap>
 #include <QResizeEvent>
 
+class QPaintEvent;
+
 namespace Ui {
 class ChatItem;
 }
@@ -29,9 +31,10 @@ public:
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
+    void applyTheme();
 
 private:
-    // 按当前宽度把最后一条消息省略成 "..."
     void refreshLastMsg();
 
     Ui::ChatItem *ui;

@@ -21,4 +21,7 @@
         <file alias="19.png">resources/avatars/19.png</file>
         <file alias="20.png">resources/avatars/20.png</file>
     </qresource>
+    <qresource prefix="/icon">
+        <file alias="chat_app.ico">resources/icon/chat_app.ico</file>
+    </qresource>
 </RCC>

@@ -326,12 +326,32 @@ void ChatServer::initServer()
                   "password TEXT NOT NULL,"
                   "nickname TEXT,"
                   "avatar TEXT NOT NULL DEFAULT '',"
+                  "signature TEXT NOT NULL DEFAULT '',"
                   "online INTEGER DEFAULT 0)";
 
     if (!q.exec(sql))
     {
         LOG_CRITICAL() << db.lastError().text();
         return;
+    }
+
+    // 兼容已有库：补签名列
+    {
+        QSqlQuery info(db);
+        bool has_signature = false;
+        if (info.exec(QStringLiteral("PRAGMA table_info(users);")))
+        {
+            while (info.next())
+                if (info.value(1).toString() == QStringLiteral("signature"))
+                    has_signature = true;
+        }
+        if (!has_signature
+            && !q.exec(QStringLiteral(
+                "ALTER TABLE users ADD COLUMN signature TEXT NOT NULL DEFAULT '';")))
+        {
+            LOG_CRITICAL() << "补充 users.signature 失败:" << q.lastError().text();
+            return;
+        }
     }
 
     // 密码盐：users.password 存的是 PBKDF2 结果，盐单独一张表；
@@ -351,6 +371,9 @@ void ChatServer::initServer()
     // 好友表定义
     sql = "CREATE TABLE IF NOT EXISTS friends(user_id INTEGER NOT NULL,"
           "friend_id INTEGER NOT NULL,"
+          "remark TEXT NOT NULL DEFAULT '',"
+          "muted INTEGER NOT NULL DEFAULT 0,"
+          "blocked INTEGER NOT NULL DEFAULT 0,"
           "FOREIGN KEY (user_id) REFERENCES users(user_id),"
           "FOREIGN KEY (friend_id) REFERENCES users(user_id),"
           "PRIMARY KEY(user_id, friend_id));";
@@ -359,6 +382,29 @@ void ChatServer::initServer()
     {
         LOG_DEBUG() << db.lastError().text();
         return;
+    }
+
+    // 兼容已有好友表：补备注/免打扰/黑名单
+    {
+        QSqlQuery info(db);
+        QSet<QString> cols;
+        if (info.exec(QStringLiteral("PRAGMA table_info(friends);")))
+            while (info.next())
+                cols.insert(info.value(1).toString());
+
+        const QList<QPair<QString, QString>> additions = {
+            {QStringLiteral("remark"), QStringLiteral("ALTER TABLE friends ADD COLUMN remark TEXT NOT NULL DEFAULT '';")},
+            {QStringLiteral("muted"), QStringLiteral("ALTER TABLE friends ADD COLUMN muted INTEGER NOT NULL DEFAULT 0;")},
+            {QStringLiteral("blocked"), QStringLiteral("ALTER TABLE friends ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0;")}
+        };
+        for (const auto &a : additions)
+        {
+            if (!cols.contains(a.first) && !q.exec(a.second))
+            {
+                LOG_CRITICAL() << "补充 friends." << a.first << "失败:" << q.lastError().text();
+                return;
+            }
+        }
     }
 
     // 消息表（落库 + 离线补发）
@@ -546,10 +592,17 @@ void ChatServer::closeConnection(QTcpSocket *sc)
         const QString ip = sc->peerAddress().toString();
 
         // 只有映射还指向这条连接时才删（重复登录时已经指向新连接）
+        bool went_offline = false;
         if (user_id > 0 && m_socket_by_user.value(user_id) == sc)
+        {
             m_socket_by_user.remove(user_id);
+            went_offline = true;
+        }
 
         m_clients.erase(it);
+
+        if (went_offline)
+            broadcastPresence(user_id, false);
 
         auto ip_it = m_connections_by_ip.find(ip);
         if (ip_it != m_connections_by_ip.end())
@@ -784,16 +837,24 @@ void ChatServer::handleMessage(QTcpSocket *sc, const Protocol::MessageData &msg)
         handleFriendDeleteMsg(sc, msg);
         break;
 
+    case Protocol::MessageType::Friend_settings_update:
+        handleFriendSettingsMsg(sc, msg);
+        break;
+
+    case Protocol::MessageType::Friend_profile:
+        handleFriendProfileMsg(sc, msg);
+        break;
+
+    case Protocol::MessageType::Profile_update:
+        handleProfileUpdateMsg(sc, msg);
+        break;
+
+    case Protocol::MessageType::Typing:
+        handleTypingMsg(sc, msg);
+        break;
+
     case Protocol::MessageType::Group_create:
         handleGroupCreateMsg(sc, msg);
-        break;
-
-    case Protocol::MessageType::Group_search:
-        handleGroupSearchMsg(sc, msg);
-        break;
-
-    case Protocol::MessageType::Group_join:
-        handleGroupJoinMsg(sc, msg);
         break;
 
     case Protocol::MessageType::Group_request_list:

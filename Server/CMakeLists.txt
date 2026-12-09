@@ -17,6 +17,7 @@ qt_add_executable(ChatServer
     chatserver_friend.cpp
     chatserver_group.cpp
     chatserver_group_admin.cpp
+    chatserver_profile.cpp
     chatserver_file.cpp
     logger.h logger.cpp
     ratelimiter.h ratelimiter.cpp

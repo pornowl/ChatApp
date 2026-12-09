@@ -1,16 +1,25 @@
 #include <QApplication>
+#include <QGuiApplication>
+#include <QIcon>
 
 #include "loginwindow.h"
 #include "mainwindow.h"
 #include "net/chatclient.h"
+#include "theme.h"
 
 int main(int argc, char *argv[])
 {
+    QGuiApplication::setHighDpiScaleFactorRoundingPolicy(
+        Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
+
     QApplication app(argc, argv);
 
     // 数据目录：%APPDATA%\MyChat\ChatClient（装到 Program Files 里也能写本地消息库）
     QApplication::setOrganizationName("MyChat");
     QApplication::setApplicationName("ChatClient");
+
+    AppTheme::instance().initialize(&app);
+    app.setWindowIcon(QIcon(QStringLiteral(":/icon/chat_app.ico")));
 
     // ChatClient 归 app 所有：登录窗口/主窗口被销毁时，TCP 连接依然存活
     ChatClient *chat_client = new ChatClient(&app);

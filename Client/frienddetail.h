@@ -6,9 +6,11 @@
 
 class QLabel;
 class QPushButton;
-class QResizeEvent;
+class EditableRow;
+class QScrollArea;
+class QWidget;
 
-// 好友详情页：头像 / 昵称 / 账号 + 底部删除好友
+// 好友详情：资料行 / 备注 / 删除好友
 class FriendDetailWidget : public QWidget
 {
     Q_OBJECT
@@ -18,6 +20,11 @@ public:
 
     void setFriend(qint64 uid, const QString &account,
                    const QString &nickname, const QString &avatar);
+    void setProfileDetails(const QString &signature, const QString &remark,
+                           bool muted, bool blocked);
+    QString remark() const;
+    bool muted() const;
+    bool blocked() const;
     void showStatus(const QString &text, bool error = false);
     void setDeleteEnabled(bool enabled);
     qint64 friendId() const { return m_uid; }
@@ -25,19 +32,27 @@ public:
 signals:
     void backRequested();
     void deleteRequested(qint64 uid);
-
-protected:
-    void resizeEvent(QResizeEvent *event) override;
+    void settingsRequested(qint64 uid, const QString &remark, bool muted, bool blocked);
 
 private:
+    void applyTheme();
+
     qint64 m_uid = 0;
     QString m_nickname;
+    QString m_remark_value;
+    bool m_muted_value = false;
+    bool m_blocked_value = false;
+
+    QWidget *m_content = nullptr;
+    QWidget *m_profile_row = nullptr;
+    QWidget *m_remark_card = nullptr;
+    QScrollArea *m_scroll = nullptr;
     QLabel *m_avatar = nullptr;
     QLabel *m_name = nullptr;
     QLabel *m_account = nullptr;
+    EditableRow *m_remark_row = nullptr;
     QLabel *m_status = nullptr;
     QPushButton *m_delete = nullptr;
-    int m_status_token = 0;
 };
 
 #endif // FRIENDDETAIL_H

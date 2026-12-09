@@ -55,6 +55,17 @@ inline constexpr const char* ACCEPT    = "accept";      // 是否同意好友申
 inline constexpr const char* MESSAGE   = "message";     // 申请附言 / 操作结果文本
 inline constexpr const char* AVATAR    = "avatar";      // 头像文件名（客户端 qrc 里的资源，如 "03.png"）
 inline constexpr const char* PROFILE_VERSION = "profile_version"; // 群成员资料快照版本
+inline constexpr const char* SIGNATURE = "signature";  // 个性签名
+inline constexpr const char* ONLINE    = "online";     // 是否在线
+inline constexpr const char* REMARK    = "remark";     // 好友备注
+inline constexpr const char* MUTED     = "muted";      // 免打扰
+inline constexpr const char* BLOCKED   = "blocked";    // 是否拉黑
+inline constexpr const char* TYPING    = "typing";     // 正在输入
+inline constexpr const char* PEER_TYPE = "peer_type";  // 0=好友 1=群
+inline constexpr const char* PEER_ID   = "peer_id";    // 会话 id（好友 uid 或群 id）
+inline constexpr const char* TITLE     = "title";      // 系统通知标题
+inline constexpr const char* BODY      = "body";       // 系统通知正文
+inline constexpr const char* PROFILE   = "profile";    // 用户资料对象
 
 // 群聊相关
 inline constexpr const char* GROUP_ID     = "group_id";
@@ -99,6 +110,16 @@ enum class MessageType : quint32
     Friend_request_list_result, // 服务端 -> 客户端：待处理申请列表
     Friend_delete,              // 客户端 -> 服务端：删除好友
     Friend_delete_result,       // 服务端 -> 客户端：删除好友结果
+    Friend_settings_update,     // 客户端 -> 服务端：备注/免打扰/黑名单
+    Friend_settings_result,     // 服务端 -> 客户端：设置结果
+    Friend_profile,             // 客户端 -> 服务端：按 uid 拉取好友资料
+    Friend_profile_result,      // 服务端 -> 客户端：好友资料
+    Profile_update,             // 客户端 -> 服务端：修改昵称/签名/头像
+    Profile_update_result,      // 服务端 -> 客户端：修改结果
+    Profile_updated,            // 服务端 -> 客户端：用户资料已更新
+    Presence_update,            // 服务端 -> 客户端：在线状态
+    Typing,                     // 双向：正在输入
+    System_notice,              // 服务端 -> 客户端：系统通知
     Operation_result,       // 服务端 -> 客户端：通用操作结果（res/err）
     Group_create,           // 客户端 -> 服务端：建群（只给群名）
     Group_create_result,    // 服务端 -> 客户端：群号
@@ -161,6 +182,16 @@ inline constexpr MessageTypeEntry kMessageTypes[] = {
     {MessageType::Friend_request_list_result, "friend_request_list_result"},
     {MessageType::Friend_delete, "friend_delete"},
     {MessageType::Friend_delete_result, "friend_delete_result"},
+    {MessageType::Friend_settings_update, "friend_settings_update"},
+    {MessageType::Friend_settings_result, "friend_settings_result"},
+    {MessageType::Friend_profile, "friend_profile"},
+    {MessageType::Friend_profile_result, "friend_profile_result"},
+    {MessageType::Profile_update, "profile_update"},
+    {MessageType::Profile_update_result, "profile_update_result"},
+    {MessageType::Profile_updated, "profile_updated"},
+    {MessageType::Presence_update, "presence_update"},
+    {MessageType::Typing, "typing"},
+    {MessageType::System_notice, "system_notice"},
     {MessageType::Operation_result, "operation_result"},
     {MessageType::Group_create, "group_create"},
     {MessageType::Group_create_result, "group_create_result"},
@@ -289,6 +320,7 @@ struct LoginResponse
     qint64 uid = 0;          // 当前用户的唯一标识（内部就是 users.user_id）
     QString nickname;
     QString avatar;          // 头像文件名，如 "03.png"
+    QString signature;       // 个性签名
     QString token;           // 会话令牌；客户端断线重连时使用
 
     QJsonObject toJson() const
@@ -299,6 +331,7 @@ struct LoginResponse
         obj[Field::UID] = static_cast<double>(uid);
         obj[Field::NICKNAME] = nickname;
         obj[Field::AVATAR] = avatar;
+        obj[Field::SIGNATURE] = signature;
         if (!token.isEmpty())
             obj[Field::TOKEN] = token;
         return obj;
@@ -320,6 +353,7 @@ struct LoginResponse
                                 static_cast<qint64>(obj[Field::UID].toDouble()),
                                 obj[Field::NICKNAME].toString(),
                                 obj[Field::AVATAR].toString(),
+                                obj[Field::SIGNATURE].toString(),
                                 obj.contains(Field::TOKEN) && obj[Field::TOKEN].isString()
                                     ? obj[Field::TOKEN].toString()
                                     : QString()};
@@ -504,9 +538,14 @@ struct MessageStatus
 struct FriendInfo
 {
     qint64 id = 0;              // users.user_id：唯一身份，改名不变
-    QString account;            // 展示用（可能已过期，以服务端最新返回为准）
+    QString account;
     QString nickname;
-    QString avatar;             // 头像文件名
+    QString avatar;
+    QString signature;
+    bool    online = false;
+    QString remark;             // 我给对方设置的备注
+    bool    muted = false;      // 免打扰
+    bool    blocked = false;    // 是否拉黑
 
     QJsonObject toJson() const
     {
@@ -515,6 +554,11 @@ struct FriendInfo
         obj[Field::ACCOUNT] = account;
         obj[Field::NICKNAME] = nickname;
         obj[Field::AVATAR] = avatar;
+        obj[Field::SIGNATURE] = signature;
+        obj[Field::ONLINE] = online;
+        obj[Field::REMARK] = remark;
+        obj[Field::MUTED] = muted;
+        obj[Field::BLOCKED] = blocked;
         return obj;
     }
 
@@ -527,10 +571,17 @@ struct FriendInfo
         if (!obj.contains(Field::NICKNAME) || !obj[Field::NICKNAME].isString())
             return std::nullopt;
 
-        return FriendInfo{static_cast<qint64>(obj[Field::ID].toDouble()),
-                          obj[Field::ACCOUNT].toString(),
-                          obj[Field::NICKNAME].toString(),
-                          obj[Field::AVATAR].toString()};
+        FriendInfo f;
+        f.id = static_cast<qint64>(obj[Field::ID].toDouble());
+        f.account = obj[Field::ACCOUNT].toString();
+        f.nickname = obj[Field::NICKNAME].toString();
+        f.avatar = obj[Field::AVATAR].toString();
+        f.signature = obj[Field::SIGNATURE].toString();
+        f.online = obj[Field::ONLINE].toBool();
+        f.remark = obj[Field::REMARK].toString();
+        f.muted = obj[Field::MUTED].toBool();
+        f.blocked = obj[Field::BLOCKED].toBool();
+        return f;
     }
 };
 
@@ -604,6 +655,7 @@ struct FriendCandidate
     QString account;
     QString nickname;
     QString avatar;
+    QString signature;
     bool    is_friend = false;   // 已经是好友
     bool    requested = false;   // 已经发过申请、还在等对方处理
 
@@ -614,6 +666,7 @@ struct FriendCandidate
         obj[Field::ACCOUNT] = account;
         obj[Field::NICKNAME] = nickname;
         obj[Field::AVATAR] = avatar;
+        obj[Field::SIGNATURE] = signature;
         obj[Field::IS_FRIEND] = is_friend;
         obj[Field::REQUESTED] = requested;
         return obj;
@@ -629,6 +682,7 @@ struct FriendCandidate
         c.account = obj[Field::ACCOUNT].toString();
         c.nickname = obj[Field::NICKNAME].toString();
         c.avatar = obj[Field::AVATAR].toString();
+        c.signature = obj[Field::SIGNATURE].toString();
         c.is_friend = obj[Field::IS_FRIEND].toBool();
         c.requested = obj[Field::REQUESTED].toBool();
         return c;
@@ -1116,6 +1170,8 @@ struct GroupMemberInfo
     QString account;
     QString nickname;        // 账号昵称（全局）
     QString avatar;
+    QString signature;
+    bool    online = false;
     QString group_nickname;  // 群内昵称；没单独设过就是账号昵称
     bool    is_owner = false;
     qint64  joined_at = 0;
@@ -1127,6 +1183,8 @@ struct GroupMemberInfo
         obj[Field::ACCOUNT] = account;
         obj[Field::NICKNAME] = nickname;
         obj[Field::AVATAR] = avatar;
+        obj[Field::SIGNATURE] = signature;
+        obj[Field::ONLINE] = online;
         obj[Field::GROUP_NICKNAME] = group_nickname;
         obj[Field::IS_OWNER] = is_owner;
         obj[Field::JOINED_AT] = static_cast<double>(joined_at);
@@ -1143,6 +1201,8 @@ struct GroupMemberInfo
         m.account = obj[Field::ACCOUNT].toString();
         m.nickname = obj[Field::NICKNAME].toString();
         m.avatar = obj[Field::AVATAR].toString();
+        m.signature = obj[Field::SIGNATURE].toString();
+        m.online = obj[Field::ONLINE].toBool();
         m.group_nickname = obj[Field::GROUP_NICKNAME].toString();
         m.is_owner = obj[Field::IS_OWNER].toBool();
         m.joined_at = static_cast<qint64>(obj[Field::JOINED_AT].toDouble());
@@ -1451,7 +1511,300 @@ struct FriendDeleteResult
     }
 };
 
+// 客户端 -> 服务端：个人资料修改
+struct ProfileUpdateRequest
+{
+    QString nickname;
+    QString signature;
+    QString avatar;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::NICKNAME] = nickname;
+        obj[Field::SIGNATURE] = signature;
+        obj[Field::AVATAR] = avatar;
+        return obj;
+    }
+
+    static std::optional<ProfileUpdateRequest> fromJson(const QJsonObject &obj)
+    {
+        return ProfileUpdateRequest{obj[Field::NICKNAME].toString(),
+                                    obj[Field::SIGNATURE].toString(),
+                                    obj[Field::AVATAR].toString()};
+    }
+};
+
+struct ProfileUpdateResult
+{
+    bool ok = false;
+    QString err;
+    qint64 uid = 0;
+    QString account;
+    QString nickname;
+    QString signature;
+    QString avatar;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::RES] = ok;
+        obj[Field::ERR] = err;
+        obj[Field::UID] = static_cast<double>(uid);
+        obj[Field::ACCOUNT] = account;
+        obj[Field::NICKNAME] = nickname;
+        obj[Field::SIGNATURE] = signature;
+        obj[Field::AVATAR] = avatar;
+        return obj;
+    }
+
+    static std::optional<ProfileUpdateResult> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::RES) || !obj[Field::RES].isBool())
+            return std::nullopt;
+        ProfileUpdateResult r;
+        r.ok = obj[Field::RES].toBool();
+        r.err = obj[Field::ERR].toString();
+        r.uid = static_cast<qint64>(obj[Field::UID].toDouble());
+        r.account = obj[Field::ACCOUNT].toString();
+        r.nickname = obj[Field::NICKNAME].toString();
+        r.signature = obj[Field::SIGNATURE].toString();
+        r.avatar = obj[Field::AVATAR].toString();
+        return r;
+    }
+};
+
+struct ProfileUpdated
+{
+    qint64 uid = 0;
+    QString account;
+    QString nickname;
+    QString signature;
+    QString avatar;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::UID] = static_cast<double>(uid);
+        obj[Field::ACCOUNT] = account;
+        obj[Field::NICKNAME] = nickname;
+        obj[Field::SIGNATURE] = signature;
+        obj[Field::AVATAR] = avatar;
+        return obj;
+    }
+
+    static std::optional<ProfileUpdated> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::UID) || !obj[Field::UID].isDouble())
+            return std::nullopt;
+        ProfileUpdated p;
+        p.uid = static_cast<qint64>(obj[Field::UID].toDouble());
+        p.account = obj[Field::ACCOUNT].toString();
+        p.nickname = obj[Field::NICKNAME].toString();
+        p.signature = obj[Field::SIGNATURE].toString();
+        p.avatar = obj[Field::AVATAR].toString();
+        return p;
+    }
+};
+
+struct FriendSettingsRequest
+{
+    qint64 uid = 0;
+    QString remark;
+    bool muted = false;
+    bool blocked = false;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::UID] = static_cast<double>(uid);
+        obj[Field::REMARK] = remark;
+        obj[Field::MUTED] = muted;
+        obj[Field::BLOCKED] = blocked;
+        return obj;
+    }
+
+    static std::optional<FriendSettingsRequest> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::UID) || !obj[Field::UID].isDouble())
+            return std::nullopt;
+        return FriendSettingsRequest{static_cast<qint64>(obj[Field::UID].toDouble()),
+                                     obj[Field::REMARK].toString(),
+                                     obj[Field::MUTED].toBool(),
+                                     obj[Field::BLOCKED].toBool()};
+    }
+};
+
+struct FriendSettingsResult
+{
+    bool ok = false;
+    QString err;
+    qint64 uid = 0;
+    QString remark;
+    bool muted = false;
+    bool blocked = false;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::RES] = ok;
+        obj[Field::ERR] = err;
+        obj[Field::UID] = static_cast<double>(uid);
+        obj[Field::REMARK] = remark;
+        obj[Field::MUTED] = muted;
+        obj[Field::BLOCKED] = blocked;
+        return obj;
+    }
+
+    static std::optional<FriendSettingsResult> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::RES) || !obj[Field::RES].isBool())
+            return std::nullopt;
+        FriendSettingsResult r;
+        r.ok = obj[Field::RES].toBool();
+        r.err = obj[Field::ERR].toString();
+        r.uid = static_cast<qint64>(obj[Field::UID].toDouble());
+        r.remark = obj[Field::REMARK].toString();
+        r.muted = obj[Field::MUTED].toBool();
+        r.blocked = obj[Field::BLOCKED].toBool();
+        return r;
+    }
+};
+
+struct PresenceUpdate
+{
+    qint64 uid = 0;
+    bool online = false;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::UID] = static_cast<double>(uid);
+        obj[Field::ONLINE] = online;
+        return obj;
+    }
+
+    static std::optional<PresenceUpdate> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::UID) || !obj[Field::UID].isDouble())
+            return std::nullopt;
+        return PresenceUpdate{static_cast<qint64>(obj[Field::UID].toDouble()),
+                              obj[Field::ONLINE].toBool()};
+    }
+};
+
+struct TypingEvent
+{
+    qint64 from_id = 0;
+    int peer_type = 0;
+    qint64 peer_id = 0;
+    bool typing = true;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::FROM_ID] = static_cast<double>(from_id);
+        obj[Field::PEER_TYPE] = peer_type;
+        obj[Field::PEER_ID] = static_cast<double>(peer_id);
+        obj[Field::TYPING] = typing;
+        return obj;
+    }
+
+    static std::optional<TypingEvent> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::PEER_TYPE) || !obj.contains(Field::PEER_ID))
+            return std::nullopt;
+        TypingEvent e;
+        e.from_id = static_cast<qint64>(obj[Field::FROM_ID].toDouble());
+        e.peer_type = obj[Field::PEER_TYPE].toInt();
+        e.peer_id = static_cast<qint64>(obj[Field::PEER_ID].toDouble());
+        e.typing = obj[Field::TYPING].toBool();
+        return e;
+    }
+};
+
 // 客户端 -> 服务端：退出群聊
+struct SystemNotice
+{
+    QString kind;
+    QString title;
+    QString body;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::KIND] = kind;
+        obj[Field::TITLE] = title;
+        obj[Field::BODY] = body;
+        return obj;
+    }
+
+    static std::optional<SystemNotice> fromJson(const QJsonObject &obj)
+    {
+        SystemNotice n;
+        n.kind = obj[Field::KIND].toString();
+        n.title = obj[Field::TITLE].toString();
+        n.body = obj[Field::BODY].toString();
+        return n;
+    }
+};
+
+struct FriendProfileRequest
+{
+    qint64 uid = 0;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::UID] = static_cast<double>(uid);
+        return obj;
+    }
+
+    static std::optional<FriendProfileRequest> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::UID) || !obj[Field::UID].isDouble())
+            return std::nullopt;
+        return FriendProfileRequest{static_cast<qint64>(obj[Field::UID].toDouble())};
+    }
+};
+
+struct FriendProfileResult
+{
+    bool ok = false;
+    QString err;
+    qint64 uid = 0;
+    FriendInfo profile;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::RES] = ok;
+        obj[Field::ERR] = err;
+        obj[Field::UID] = static_cast<double>(uid);
+        obj[Field::PROFILE] = profile.toJson();
+        return obj;
+    }
+
+    static std::optional<FriendProfileResult> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::RES) || !obj[Field::RES].isBool())
+            return std::nullopt;
+
+        FriendProfileResult r;
+        r.ok = obj[Field::RES].toBool();
+        r.err = obj[Field::ERR].toString();
+        r.uid = static_cast<qint64>(obj[Field::UID].toDouble());
+        if (obj.contains(Field::PROFILE) && obj[Field::PROFILE].isObject())
+        {
+            auto p = FriendInfo::fromJson(obj[Field::PROFILE].toObject());
+            if (!p)
+                return std::nullopt;
+            r.profile = *p;
+        }
+        return r;
+    }
+};
+
 struct GroupLeaveRequest
 {
     qint64 group_id = 0;

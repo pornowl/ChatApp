@@ -26,6 +26,17 @@ struct LocalMessage
 };
 
 // 本地的一条会话（用于启动时重建 listChats）
+struct LocalSystemMessage
+{
+    qint64  id = 0;
+    QString kind;          // friend_request / group_request / invite / notice
+    qint64  from_id = 0;
+    QString title;
+    QString body;
+    qint64  ts = 0;
+    bool    read = false;
+};
+
 struct LocalConversation
 {
     int     peer_type = 0;      // 0 = 好友（和 MainWindow::ContactType 对应）
@@ -49,7 +60,7 @@ public:
 
     // 账号目录下的 account.json：个人资料快照
     bool saveAccountInfo(qint64 uid, const QString &account, const QString &nickname,
-                         const QString &avatar);
+                         const QString &avatar, const QString &signature = QString());
 
     // 存一条消息；server_id > 0 时按 server_id 去重（离线补发重发不会重复入库）
     bool saveMessage(int peer_type, qint64 peer_id, bool is_self,
@@ -71,12 +82,23 @@ public:
     // 好友资料本地缓存：好友列表仍从服务端拉取，这里只负责消息渲染
     bool upsertUserProfiles(const QList<Protocol::FriendInfo> &friends);
     bool userProfile(qint64 uid, Protocol::FriendInfo &out) const;
+    bool updateFriendSettings(qint64 uid, const QString &remark, bool muted, bool blocked);
+
+    // 系统消息中心
+    bool addSystemMessage(const QString &kind, qint64 from_id, const QString &title,
+                          const QString &body, qint64 ts);
+    QList<LocalSystemMessage> systemMessages(int limit = 100) const;
+    bool markSystemRead(qint64 id);
+    bool markAllSystemRead();
+    int unreadSystemMessageCount() const;
 
     // 群列表资料：登录后从服务端拉取，供 chatitem/群标题本地渲染
     bool upsertGroups(const QList<Protocol::GroupInfo> &groups);
     bool groupInfo(qint64 group_id, Protocol::GroupInfo &out) const;
     bool updateGroupInfo(qint64 group_id, const QString &name, qint64 owner_id,
                          int member_count, int profile_version);
+    QString groupRemark(qint64 group_id) const;
+    bool setGroupRemark(qint64 group_id, const QString &remark);
 
     // 群成员资料本地缓存：整群快照按 version 覆盖，退群成员保留 active=0 供历史消息渲染
     bool replaceGroupProfiles(qint64 group_id, int version,

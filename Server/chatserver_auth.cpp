@@ -353,7 +353,7 @@ void ChatServer::handleLoginMsg(QTcpSocket *sc, const Protocol::MessageData &msg
     SqlScope sql_scope(QStringLiteral("auth.login.lookup"));
 
     QSqlQuery q;
-    q.prepare("SELECT u.user_id, u.nickname, u.avatar, u.password, s.salt, s.iterations "
+    q.prepare("SELECT u.user_id, u.nickname, u.avatar, u.password, s.salt, s.iterations, u.signature "
               "FROM users u LEFT JOIN user_password_salts s ON s.user_id = u.user_id "
               "WHERE u.account = ?;");
     q.addBindValue(account);
@@ -381,6 +381,7 @@ void ChatServer::handleLoginMsg(QTcpSocket *sc, const Protocol::MessageData &msg
     const QString stored = q.value(3).toString();
     const QString salt = q.value(4).toString();
     const int iterations = q.value(5).toInt();
+    const QString signature = q.value(6).toString();
 
     if (salt.isEmpty())
     {
@@ -406,7 +407,7 @@ void ChatServer::handleLoginMsg(QTcpSocket *sc, const Protocol::MessageData &msg
 
     const QString client_hash = req->password;
 
-    m_auth_pool.start([this, sc, request_id, account, user_id, nickname, avatar,
+    m_auth_pool.start([this, sc, request_id, account, user_id, nickname, avatar, signature,
                        stored, salt, iterations, client_hash]()
     {
         // 纯 CPU：PBKDF2 在线程池里跑，主事件循环不被阻塞
@@ -417,7 +418,7 @@ void ChatServer::handleLoginMsg(QTcpSocket *sc, const Protocol::MessageData &msg
         ServerMetrics::instance().setAuthPending(m_auth_queue.loadAcquire());
 
         QMetaObject::invokeMethod(this, [this, sc, request_id, account, user_id,
-                                         nickname, avatar, password_ok]()
+                                         nickname, avatar, signature, password_ok]()
         {
             if (!m_clients.contains(sc))
                 return;
@@ -449,6 +450,7 @@ void ChatServer::handleLoginMsg(QTcpSocket *sc, const Protocol::MessageData &msg
             res.uid = user_id;
             res.nickname = nickname;
             res.avatar = avatar;
+            res.signature = signature;
             res.token = token;
             finishLogin(sc, res, request_id, account);
         }, Qt::QueuedConnection);
@@ -483,7 +485,7 @@ void ChatServer::handleTokenLogin(QTcpSocket *sc, const Protocol::LoginRequest &
     }
 
     QSqlQuery q;
-    q.prepare("SELECT account, nickname, avatar FROM users WHERE user_id = ?;");
+    q.prepare("SELECT account, nickname, avatar, signature FROM users WHERE user_id = ?;");
     q.addBindValue(user_id);
 
     if (!q.exec() || !q.next())
@@ -501,6 +503,7 @@ void ChatServer::handleTokenLogin(QTcpSocket *sc, const Protocol::LoginRequest &
     res.uid = user_id;
     res.nickname = q.value(1).toString();
     res.avatar = q.value(2).toString();
+    res.signature = q.value(3).toString();
     res.token = new_token;
 
     LOG_DEBUG() << "token 登录成功 user_id =" << user_id;
@@ -542,6 +545,7 @@ void ChatServer::finishLogin(QTcpSocket *sc, const Protocol::LoginResponse &res,
 
     if (res.ok && res.uid > 0)
     {
+        broadcastPresence(res.uid, true);
         deliverOfflineMessages(sc, res.uid);
         deliverOfflineGroupMessages(sc, res.uid);
         deliverPendingFriendRequests(sc, res.uid);

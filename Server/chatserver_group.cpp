@@ -63,7 +63,7 @@ bool ChatServer::buildGroupMemberList(qint64 group_id, Protocol::GroupMemberList
     res.profile_version = g.value(2).toInt();
 
     QSqlQuery q;
-    q.prepare("SELECT u.user_id, u.account, u.nickname, u.avatar, "
+    q.prepare("SELECT u.user_id, u.account, u.nickname, u.avatar, u.signature, "
               "       COALESCE(n.nickname, u.nickname) AS shown_name, "
               "       (u.user_id = g.owner_id) AS is_owner, m.joined_at "
               "FROM group_members m "
@@ -88,9 +88,11 @@ bool ChatServer::buildGroupMemberList(qint64 group_id, Protocol::GroupMemberList
         m.account        = q.value(1).toString();
         m.nickname       = q.value(2).toString();
         m.avatar         = q.value(3).toString();
-        m.group_nickname = q.value(4).toString();
-        m.is_owner       = q.value(5).toInt() != 0;
-        m.joined_at      = q.value(6).toLongLong();
+        m.signature      = q.value(4).toString();
+        m.online         = m_socket_by_user.contains(m.user_id);
+        m.group_nickname = q.value(5).toString();
+        m.is_owner       = q.value(6).toInt() != 0;
+        m.joined_at      = q.value(7).toLongLong();
         res.members.append(m);
     }
 

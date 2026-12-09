@@ -1,8 +1,11 @@
 #include "chatitem.h"
 #include "ui_chatitem.h"
 #include "avatar.h"
+#include "theme.h"
 
 #include <QFontMetrics>
+#include <QPainter>
+#include <QPaintEvent>
 
 ChatItem::ChatItem(QWidget *parent)
     : QWidget(parent)
@@ -12,6 +15,31 @@ ChatItem::ChatItem(QWidget *parent)
 
     // labelAvatar 里是 Designer 留下的占位文字，先清掉；等有图标资源后再 setPixmap
     ui->labelAvatar->setText(QString());
+
+    setAttribute(Qt::WA_StyledBackground, true);
+    applyTheme();
+    connect(&AppTheme::instance(), &AppTheme::modeChanged, this, [this](AppTheme::Mode)
+    {
+        applyTheme();
+    });
+}
+
+void ChatItem::applyTheme()
+{
+    const AppTheme &t = AppTheme::instance();
+    setStyleSheet(QStringLiteral("ChatItem { background:transparent; }"));
+    ui->labelTime->setStyleSheet(QStringLiteral("color:%1; font-size:11px;")
+                                     .arg(t.css(t.textSecondary())));
+    ui->labelLastMsg->setStyleSheet(QStringLiteral("color:%1; font-size:12px;")
+                                        .arg(t.css(t.textSecondary())));
+}
+
+void ChatItem::paintEvent(QPaintEvent *event)
+{
+    QWidget::paintEvent(event);
+    QPainter painter(this);
+    painter.setPen(AppTheme::instance().borderColor());
+    painter.drawLine(8, height() - 1, width() - 8, height() - 1);
 }
 
 ChatItem::~ChatItem()

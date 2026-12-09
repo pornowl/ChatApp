@@ -10,6 +10,8 @@
 #include "net/chatclient.h"
 
 class QLabel;
+class QResizeEvent;
+class WindowTitleBar;
 
 namespace Ui {
 class LoginWindow;
@@ -22,6 +24,9 @@ class LoginWindow : public QWidget
 public:
     explicit LoginWindow(ChatClient *chat_client, QWidget *parent = nullptr);
     ~LoginWindow();
+
+protected:
+    void resizeEvent(QResizeEvent *event) override;
 
 public slots:
     void onMessageReceived(const Protocol::MessageData &msg);  // 处理服务端消息
@@ -53,6 +58,7 @@ private:
 private:
     Ui::LoginWindow *ui;
     ChatClient *m_sc;
+    WindowTitleBar *m_title_bar = nullptr;
 
     QLabel *m_login_message = nullptr;
     QLabel *m_register_message = nullptr;

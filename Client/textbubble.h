@@ -44,6 +44,7 @@ signals:
 
 private:
     void refreshTimeLabel();
+    void applyTheme();
     // kind=1：text 是 base64 图片，解码后按比例显示
     void showImage(const QString &base64, int maxw);
     // 点图片：弹窗看大图
@@ -69,6 +70,7 @@ private:
     QString m_status;     // 发送中 / 已发送 / 已送达 / 已读
     QString m_timeText;   // "18:20"
     qint64  m_sender_id = 0;
+    bool    m_is_self = false;
 };
 
 #endif // TEXTBUBBLE_H

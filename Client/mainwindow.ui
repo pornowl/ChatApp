@@ -124,44 +124,79 @@
      <item>
       <layout class="QVBoxLayout" name="verticalLayout_2">
        <item>
-        <widget class="QLineEdit" name="editSearch">
-         <property name="sizePolicy">
-          <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
-           <horstretch>0</horstretch>
-           <verstretch>0</verstretch>
-          </sizepolicy>
+        <layout class="QHBoxLayout" name="horizontalLayout_search">
+         <property name="spacing">
+          <number>6</number>
          </property>
+         <item>
+          <widget class="QLineEdit" name="editSearch">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+             <horstretch>0</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="minimumSize">
+            <size>
+             <width>140</width>
+             <height>40</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>244</width>
+             <height>40</height>
+            </size>
+           </property>
+           <property name="text">
+            <string>搜索</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btnQuickAdd">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+             <horstretch>0</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="minimumSize">
+            <size>
+             <width>30</width>
+             <height>30</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>30</width>
+             <height>30</height>
+            </size>
+           </property>
+           <property name="toolTip">
+            <string>添加好友或创建群聊</string>
+           </property>
+           <property name="text">
+            <string>+</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="QStackedWidget" name="stackList">
          <property name="minimumSize">
           <size>
            <width>180</width>
-           <height>40</height>
+           <height>0</height>
           </size>
          </property>
          <property name="maximumSize">
           <size>
            <width>220</width>
-           <height>40</height>
+           <height>16777215</height>
           </size>
          </property>
-         <property name="text">
-          <string>搜索</string>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QStackedWidget" name="stackList">
-          <property name="minimumSize">
-           <size>
-            <width>180</width>
-            <height>0</height>
-           </size>
-          </property>
-          <property name="maximumSize">
-           <size>
-            <width>220</width>
-            <height>16777215</height>
-           </size>
-          </property>
          <property name="currentIndex">
           <number>0</number>
          </property>
@@ -202,6 +237,9 @@
             <layout class="QHBoxLayout" name="horizontalLayout_contactTabs">
              <item>
               <widget class="QPushButton" name="btnTabFriends">
+               <property name="text">
+                <string>好友</string>
+               </property>
                <property name="checkable">
                 <bool>true</bool>
                </property>
@@ -211,21 +249,18 @@
                <property name="autoExclusive">
                 <bool>true</bool>
                </property>
-               <property name="text">
-                <string>好友</string>
-               </property>
               </widget>
              </item>
              <item>
               <widget class="QPushButton" name="btnTabGroups">
+               <property name="text">
+                <string>群组</string>
+               </property>
                <property name="checkable">
                 <bool>true</bool>
                </property>
                <property name="autoExclusive">
                 <bool>true</bool>
-               </property>
-               <property name="text">
-                <string>群组</string>
                </property>
               </widget>
              </item>
@@ -251,14 +286,7 @@
                 <number>0</number>
                </property>
                <item>
-                <widget class="QPushButton" name="btnAddFriend">
-                 <property name="text">
-                  <string>添加好友</string>
-                 </property>
-                </widget>
-               </item>
-               <item>
-                <widget class="QListWidget" name="listFriends"/>
+                <widget class="QListView" name="listFriends"/>
                </item>
               </layout>
              </widget>
@@ -285,17 +313,10 @@
                    </property>
                   </widget>
                  </item>
-                 <item>
-                  <widget class="QPushButton" name="btnJoinGroup">
-                   <property name="text">
-                    <string>加入群聊</string>
-                   </property>
-                  </widget>
-                 </item>
                 </layout>
                </item>
                <item>
-                <widget class="QListWidget" name="listGroups"/>
+                <widget class="QListView" name="listGroups"/>
                </item>
               </layout>
              </widget>
@@ -321,34 +342,6 @@
             <widget class="QPushButton" name="btnAddBack">
              <property name="text">
               <string>返回</string>
-             </property>
-            </widget>
-           </item>
-           <item>
-            <layout class="QHBoxLayout" name="horizontalLayout_addSearch">
-             <item>
-              <widget class="QLineEdit" name="editAddSearch">
-               <property name="placeholderText">
-                <string>输入账号或昵称</string>
-               </property>
-              </widget>
-             </item>
-             <item>
-              <widget class="QPushButton" name="btnAddSearch">
-               <property name="text">
-                <string>搜索</string>
-               </property>
-              </widget>
-             </item>
-            </layout>
-           </item>
-           <item>
-            <widget class="QLabel" name="labelAddHint">
-             <property name="wordWrap">
-              <bool>true</bool>
-             </property>
-             <property name="text">
-              <string>按账号或昵称搜索，选中后发送申请</string>
              </property>
             </widget>
            </item>
@@ -387,11 +380,11 @@
            </item>
            <item>
             <widget class="QLabel" name="labelRequestsHint">
-             <property name="wordWrap">
-              <bool>true</bool>
-             </property>
              <property name="text">
               <string>待处理的好友申请</string>
+             </property>
+             <property name="wordWrap">
+              <bool>true</bool>
              </property>
             </widget>
            </item>
@@ -441,11 +434,11 @@
            </item>
            <item>
             <widget class="QLabel" name="labelGroupRequestsHint">
-             <property name="wordWrap">
-              <bool>true</bool>
-             </property>
              <property name="text">
               <string>待处理的群组申请</string>
+             </property>
+             <property name="wordWrap">
+              <bool>true</bool>
              </property>
             </widget>
            </item>
@@ -479,7 +472,7 @@
      <item>
       <widget class="QStackedWidget" name="stackChat">
        <property name="currentIndex">
-        <number>1</number>
+        <number>0</number>
        </property>
        <widget class="QWidget" name="chatHolderPage">
         <property name="sizePolicy">
@@ -573,7 +566,7 @@
              <rect>
               <x>0</x>
               <y>0</y>
-              <width>251</width>
+              <width>269</width>
               <height>154</height>
              </rect>
             </property>
@@ -746,4 +739,3 @@
  <resources/>
  <connections/>
 </ui>
-

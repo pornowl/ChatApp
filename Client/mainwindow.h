@@ -20,8 +20,23 @@
 
 class TextBubble;
 class QToolButton;
+class QPushButton;
+class QTimer;
+class QDialog;
 class QLabel;
 class QResizeEvent;
+class QShowEvent;
+class QDragEnterEvent;
+class QDropEvent;
+class QEvent;
+class QSizeGrip;
+class WindowTitleBar;
+class QButtonGroup;
+class QModelIndex;
+class QListView;
+class ContactModel;
+class AddFriendDialog;
+class DetailWindow;
 class GroupDetailWidget;
 class FriendDetailWidget;
 
@@ -50,6 +65,9 @@ public:
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
+    void changeEvent(QEvent *event) override;
 
 public:
     enum class ContactType
@@ -78,6 +96,7 @@ public:
     static constexpr int FriendDetailPageIndex = 3;
 
     static QString conversationKey(ContactType type, qint64 id);
+    QString groupDisplayName(qint64 group_id) const;
     QString contactDisplayName(ContactType type, qint64 id) const;
 
     explicit MainWindow(const SelfInfo &info, ChatClient *client, QWidget *parent = nullptr);
@@ -88,30 +107,29 @@ public:
 
 private:
     void showConnectionBanner(const QString &text, const QString &color);
+    void switchListPage(int index);
+    void openAddFriendDialog();
+    void closeDetailWindow();
 
 private slots:
     void on_btnChat_clicked();
     void on_btnContacts_clicked();
+    void on_btnQuickAdd_clicked();
+    void on_btnAvatar_clicked();
     void on_listChats_itemClicked(QListWidgetItem *item);
-    void on_listFriends_itemClicked(QListWidgetItem *item);
-    void on_listChats_customContextMenuRequested(const QPoint &pos);
-    void deleteConversation(const QString &key);
+    void on_listFriends_clicked(const QModelIndex &index);
+    void on_listGroups_clicked(const QModelIndex &index);
+    void on_listChats_customContextMenuRequested(const QPoint &pos);    void deleteConversation(const QString &key);
     void on_btnSend_clicked();
     void on_btnEmoji_clicked();
     void on_btnImage_clicked();
     void on_btnFile_clicked();
 
-    void on_btnAddFriend_clicked();
-    void on_btnAddBack_clicked();
-    void on_btnAddSearch_clicked();
-    void on_btnAddRequest_clicked();
     void on_btnRequestsBack_clicked();
     void on_btnAcceptRequest_clicked();
     void on_btnRejectRequest_clicked();
 
     void on_btnCreateGroup_clicked();
-    void on_btnJoinGroup_clicked();
-    void on_listGroups_itemClicked(QListWidgetItem *item);
     void on_btnGroupRequestsBack_clicked();
     void on_btnAcceptGroupRequest_clicked();
     void on_btnRejectGroupRequest_clicked();
@@ -137,12 +155,21 @@ private:
     void clearBubble();
 
     // sending
-    void sendMessageBody(const QString &body, int kind);
+    TextBubble *sendMessageBody(const QString &body, int kind);
     void trackPendingSend(const PendingSend &pending, TextBubble *bubble);
     void scheduleSendRetry(const QString &request_id);
     void requestGroupProfile(qint64 group_id);
+    void requestFriendProfile(qint64 uid);
     void refreshGroupBubbles(qint64 group_id);
     void refreshFriendBubbles(qint64 uid);
+    void updatePresence(qint64 uid, bool online);
+    void showTyping(qint64 uid, int peer_type, qint64 peer_id, bool typing);
+    void refreshSystemBadge();
+    void openSystemCenter();
+    void applyTheme();
+    void applyNavIcons();
+    void showChatScrollBar();
+    void hideChatScrollBar();
     QString previewText(const QString &body, int kind) const;
     void sendImage(QImage img);
 
@@ -153,9 +180,11 @@ private:
     void startDownload(const QString &file_id, const QString &name);
 
     // contacts
-    QListWidgetItem *addContact(ContactType type, qint64 id,
-                                const QString &display_name, const QString &subtitle = QString(),
-                                const QString &avatar = QString());
+    void addContact(ContactType type, qint64 id,
+                    const QString &display_name, const QString &subtitle = QString(),
+                    const QString &avatar = QString(), bool online = false,
+                    bool muted = false, int badge = 0,
+                    bool request = false, bool empty = false);
     void rebuildFriendList(const QList<Protocol::FriendInfo> &friends);
     void ensureRequestEntry();
     void updateRequestEntry();
@@ -219,6 +248,7 @@ private:
     QHash<qint64, QString> m_avatar_by_user;
     QHash<qint64, int>      m_group_profile_versions;
     QSet<qint64>            m_group_profile_requests;
+    QSet<qint64>            m_friend_profile_requests;
     bool                    m_group_profiles_synced = false;   // 本次登录是否已全量请求过群成员
 
     // groups
@@ -233,6 +263,23 @@ private:
     QHash<qint64, Protocol::GroupMemberInfo> m_group_members;
     QHash<qint64, QString> m_my_group_nicknames;  // group_id -> 我在本群的昵称
     QHash<qint64, Protocol::FriendInfo> m_friends; // 好友快照：邀请好友时选人用
+    QHash<qint64, QString> m_group_remarks;       // 群备注（本地）
+    ContactModel *m_friend_model = nullptr;
+    ContactModel *m_group_model = nullptr;
+    QHash<qint64, bool> m_online_by_user;
+    QHash<qint64, qint64> m_typing_until;          // uid -> 到期时间
+    QPushButton *m_btn_system = nullptr;
+    QLabel *m_system_badge = nullptr;
+    QButtonGroup *m_nav_group = nullptr;
+    QWidget *m_quick_add_menu = nullptr;
+    AddFriendDialog *m_add_friend_dialog = nullptr;
+    DetailWindow *m_detail_window = nullptr;
+    WindowTitleBar *m_title_bar = nullptr;
+    QSizeGrip *m_size_grip = nullptr;
+    QTimer *m_typing_timer = nullptr;
+    QTimer *m_scrollbar_hide_timer = nullptr;
+    QDialog *m_profile_dialog = nullptr;
+    qint64 m_last_typing_ms = 0;
 
     // 一次邀请多个好友：收齐回执后弹一个汇总
     int m_invite_expected = 0;

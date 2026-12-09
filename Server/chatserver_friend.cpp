@@ -91,7 +91,7 @@ void ChatServer::handleSingleChatMsg(QTcpSocket *sc, const Protocol::MessageData
     if (req->to_id != me.m_user_id)
     {
         QSqlQuery friend_check;
-        friend_check.prepare("SELECT 1 FROM friends WHERE user_id = ? AND friend_id = ? LIMIT 1;");
+        friend_check.prepare("SELECT blocked FROM friends WHERE user_id = ? AND friend_id = ? LIMIT 1;");
         friend_check.addBindValue(me.m_user_id);
         friend_check.addBindValue(req->to_id);
         if (!friend_check.exec() || !friend_check.next())
@@ -100,6 +100,36 @@ void ChatServer::handleSingleChatMsg(QTcpSocket *sc, const Protocol::MessageData
             Protocol::OperationResult denied;
             denied.ok = false;
             denied.message = QStringLiteral("消息发送失败，你还不是对方好友");
+            Protocol::MessageData out;
+            out.type = Protocol::MessageType::Operation_result;
+            out.request_id = msg.request_id;
+            out.data = denied.toJson();
+            sendMessage(sc, out);
+            return;
+        }
+        if (friend_check.value(0).toInt() != 0)
+        {
+            Protocol::OperationResult denied;
+            denied.ok = false;
+            denied.message = QStringLiteral("消息发送失败，你已拉黑对方");
+            Protocol::MessageData out;
+            out.type = Protocol::MessageType::Operation_result;
+            out.request_id = msg.request_id;
+            out.data = denied.toJson();
+            sendMessage(sc, out);
+            return;
+        }
+
+        QSqlQuery reverse_check;
+        reverse_check.prepare("SELECT blocked FROM friends WHERE user_id = ? AND friend_id = ? LIMIT 1;");
+        reverse_check.addBindValue(req->to_id);
+        reverse_check.addBindValue(me.m_user_id);
+        if (reverse_check.exec() && reverse_check.next()
+            && reverse_check.value(0).toInt() != 0)
+        {
+            Protocol::OperationResult denied;
+            denied.ok = false;
+            denied.message = QStringLiteral("消息发送失败，对方拒收消息");
             Protocol::MessageData out;
             out.type = Protocol::MessageType::Operation_result;
             out.request_id = msg.request_id;
@@ -239,7 +269,8 @@ void ChatServer::sendFriendList(QTcpSocket *sc)
     }
 
     QSqlQuery q;
-    q.prepare("SELECT users.user_id, users.account, users.nickname, users.avatar "
+    q.prepare("SELECT users.user_id, users.account, users.nickname, users.avatar, "
+              "       users.signature, friends.remark, friends.muted, friends.blocked "
               "FROM friends JOIN users "
               "ON users.user_id = friends.friend_id "
               "WHERE friends.user_id = ?;");
@@ -259,6 +290,11 @@ void ChatServer::sendFriendList(QTcpSocket *sc)
         info.account = q.value(1).toString();
         info.nickname = q.value(2).toString();
         info.avatar = q.value(3).toString();
+        info.signature = q.value(4).toString();
+        info.remark = q.value(5).toString();
+        info.muted = q.value(6).toInt() != 0;
+        info.blocked = q.value(7).toInt() != 0;
+        info.online = m_socket_by_user.contains(info.id);
         friend_list.friends.append(info);
     }
 
@@ -282,12 +318,10 @@ void ChatServer::handleFriendSearchMsg(QTcpSocket *sc, const Protocol::MessageDa
     if (me > 0 && !keyword.isEmpty())
     {
         QSqlQuery q;
-        q.prepare("SELECT user_id, account, nickname, avatar FROM users "
-                  "WHERE user_id != ? AND (account LIKE ? OR nickname LIKE ?) "
-                  "ORDER BY account LIMIT 20;");
+        q.prepare("SELECT user_id, account, nickname, avatar, signature FROM users "
+                  "WHERE user_id != ? AND account = ? COLLATE NOCASE LIMIT 1;");
         q.addBindValue(me);
-        q.addBindValue(QStringLiteral("%") + keyword + QStringLiteral("%"));
-        q.addBindValue(QStringLiteral("%") + keyword + QStringLiteral("%"));
+        q.addBindValue(keyword);
 
         if (q.exec())
         {
@@ -298,6 +332,7 @@ void ChatServer::handleFriendSearchMsg(QTcpSocket *sc, const Protocol::MessageDa
                 c.account  = q.value(1).toString();
                 c.nickname = q.value(2).toString();
                 c.avatar   = q.value(3).toString();
+                c.signature = q.value(4).toString();
                 result.users.append(c);
             }
         }
@@ -595,6 +630,60 @@ void ChatServer::handleFriendDeleteMsg(QTcpSocket *sc, const Protocol::MessageDa
 
     Protocol::MessageData out;
     out.type = Protocol::MessageType::Friend_delete_result;
+    out.request_id = msg.request_id;
+    out.data = res.toJson();
+    sendMessage(sc, out);
+}
+
+void ChatServer::handleFriendProfileMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
+{
+    auto req = Protocol::FriendProfileRequest::fromJson(msg.data);
+    const ClientInfo &me = m_clients[sc];
+
+    Protocol::FriendProfileResult res;
+
+    if (!req)
+    {
+        res.err = QStringLiteral("请求格式错误");
+    }
+    else if (me.m_user_id <= 0)
+    {
+        res.err = QStringLiteral("未登录");
+    }
+    else
+    {
+        res.uid = req->uid;
+        SqlScope sql_scope(QStringLiteral("friend.profile"));
+
+        QSqlQuery q;
+        q.prepare("SELECT u.user_id, u.account, u.nickname, u.avatar, u.signature, "
+                  "       f.remark, f.muted, f.blocked "
+                  "FROM friends f JOIN users u ON u.user_id = f.friend_id "
+                  "WHERE f.user_id = ? AND f.friend_id = ?;");
+        q.addBindValue(me.m_user_id);
+        q.addBindValue(req->uid);
+
+        if (q.exec() && q.next())
+        {
+            res.ok = true;
+            res.profile.id = q.value(0).toLongLong();
+            res.profile.account = q.value(1).toString();
+            res.profile.nickname = q.value(2).toString();
+            res.profile.avatar = q.value(3).toString();
+            res.profile.signature = q.value(4).toString();
+            res.profile.remark = q.value(5).toString();
+            res.profile.muted = q.value(6).toInt() != 0;
+            res.profile.blocked = q.value(7).toInt() != 0;
+            res.profile.online = m_socket_by_user.contains(res.profile.id);
+        }
+        else
+        {
+            res.err = QStringLiteral("好友资料不存在");
+        }
+    }
+
+    Protocol::MessageData out;
+    out.type = Protocol::MessageType::Friend_profile_result;
     out.request_id = msg.request_id;
     out.data = res.toJson();
     sendMessage(sc, out);

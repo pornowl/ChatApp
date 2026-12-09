@@ -582,6 +582,21 @@ void ChatServer::handleGroupInviteMsg(QTcpSocket *sc, const Protocol::MessageDat
                             bumpGroupProfileVersion(req->group_id);
                             pushGroupListToMembers(req->group_id);
                             pushGroupMemberList(req->group_id);
+
+                            if (QTcpSocket *invited = findSocketByUserId(req->to_id))
+                            {
+                                Protocol::SystemNotice notice;
+                                notice.kind = QStringLiteral("group_invite");
+                                notice.title = QStringLiteral("群邀请");
+                                notice.body = QStringLiteral("%1 邀请你加入群「%2」")
+                                                  .arg(me.m_nickname.isEmpty() ? me.m_account
+                                                                               : me.m_nickname,
+                                                       g.value(0).toString());
+                                Protocol::MessageData nout;
+                                nout.type = Protocol::MessageType::System_notice;
+                                nout.data = notice.toJson();
+                                sendMessage(invited, nout);
+                            }
                         }
                     }
                     else

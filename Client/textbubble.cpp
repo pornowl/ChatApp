@@ -1,6 +1,7 @@
 #include "textbubble.h"
 #include "ui_textbubble.h"
 #include "avatar.h"
+#include "theme.h"
 
 #include <QImage>
 #include <QPixmap>
@@ -109,6 +110,12 @@ TextBubble::TextBubble(QWidget *parent)
     m_row->addWidget(m_avatar);
     m_row->addLayout(m_col);
     m_row->addStretch(1);
+
+    applyTheme();
+    connect(&AppTheme::instance(), &AppTheme::modeChanged, this, [this](AppTheme::Mode)
+    {
+        applyTheme();
+    });
 }
 
 TextBubble::~TextBubble()
@@ -116,9 +123,31 @@ TextBubble::~TextBubble()
     delete ui;
 }
 
+void TextBubble::applyTheme()
+{
+    const AppTheme &t = AppTheme::instance();
+    m_avatar->setStyleSheet(QStringLiteral(
+        "background:%1; border-radius:18px; color:%2;")
+        .arg(t.css(t.hoverBg()), t.css(t.textSecondary())));
+    m_name->setStyleSheet(QStringLiteral("color:%1; font-size:11px;")
+                              .arg(t.css(t.textSecondary())));
+    m_text->setStyleSheet(QStringLiteral(
+        "background:%1; border-radius:8px; padding:8px 10px; color:%2;")
+        .arg(t.css(m_is_self ? t.bubbleSelf() : t.bubbleOther()),
+             t.css(t.bubbleText())));
+    m_file->setStyleSheet(QStringLiteral(
+        "background:%1; border-radius:8px; padding:8px 12px; color:%2;")
+        .arg(t.css(m_is_self ? t.bubbleSelf() : t.bubbleOther()),
+             t.css(t.bubbleText())));
+    m_image->setStyleSheet(QStringLiteral("border-radius:8px;"));
+    m_time->setStyleSheet(QStringLiteral("color:%1; font-size:11px;")
+                              .arg(t.css(t.mutedText())));
+}
+
 void TextBubble::setMessage(const QString &from, const QString &text,
                             const QDateTime &time, bool is_self, int maxw, int kind)
 {
+    m_is_self = is_self;
     if (kind == 2)
     {
         m_text->setVisible(false);
@@ -161,15 +190,14 @@ void TextBubble::setMessage(const QString &from, const QString &text,
     {
         // 一行代码镜像整行：头像跑到右边、气泡右对齐
         m_row->setDirection(QBoxLayout::RightToLeft);
-        m_text->setStyleSheet("background:#95ec69; border-radius:8px; padding:8px 10px; color:#111;");
         m_avatar->setText(QStringLiteral("我"));
     }
     else
     {
         m_row->setDirection(QBoxLayout::LeftToRight);
-        m_text->setStyleSheet("background:#eef1f5; border-radius:8px; padding:8px 10px; color:#222;");
         m_avatar->setText(from.isEmpty() ? QStringLiteral("?") : from.left(1));
     }
+    applyTheme();
 }
 
 void TextBubble::showImage(const QString &base64, int maxw)

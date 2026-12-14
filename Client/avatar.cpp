@@ -12,6 +12,26 @@ QPixmap loadRaw(const QString &name)
     if (name.isEmpty())
         return QPixmap();
 
+    if (name.startsWith(QStringLiteral("data:image/")))
+    {
+        const int comma = name.indexOf(QLatin1Char(','));
+        if (comma < 0)
+            return QPixmap();
+        const QByteArray bytes = QByteArray::fromBase64(name.mid(comma + 1).toLatin1());
+        QPixmap pm;
+        if (pm.loadFromData(bytes))
+            return pm;
+        return QPixmap();
+    }
+
+    if (name.startsWith(QStringLiteral("base64:")))
+    {
+        QPixmap pm;
+        if (pm.loadFromData(QByteArray::fromBase64(name.mid(7).toLatin1())))
+            return pm;
+        return QPixmap();
+    }
+
     return QPixmap(QStringLiteral(":/avatars/") + name);
 }
 
@@ -50,6 +70,11 @@ QPixmap makeCircle(const QPixmap &src, int size, const QString &fallback_text)
     return out;
 }
 }   // namespace
+
+QPixmap Avatar::rawPixmap(const QString &name)
+{
+    return loadRaw(name);
+}
 
 QPixmap Avatar::pixmap(const QString &name, int size, const QString &fallback_text)
 {

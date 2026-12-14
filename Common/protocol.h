@@ -1517,6 +1517,7 @@ struct ProfileUpdateRequest
     QString nickname;
     QString signature;
     QString avatar;
+    QString account;
 
     QJsonObject toJson() const
     {
@@ -1524,6 +1525,7 @@ struct ProfileUpdateRequest
         obj[Field::NICKNAME] = nickname;
         obj[Field::SIGNATURE] = signature;
         obj[Field::AVATAR] = avatar;
+        obj[Field::ACCOUNT] = account;
         return obj;
     }
 
@@ -1531,7 +1533,8 @@ struct ProfileUpdateRequest
     {
         return ProfileUpdateRequest{obj[Field::NICKNAME].toString(),
                                     obj[Field::SIGNATURE].toString(),
-                                    obj[Field::AVATAR].toString()};
+                                    obj[Field::AVATAR].toString(),
+                                    obj[Field::ACCOUNT].toString()};
     }
 };
 

@@ -10,6 +10,7 @@ namespace Avatar
 {
 // size 是目标直径（正方形），返回圆形裁切的头像
 QPixmap pixmap(const QString &name, int size, const QString &fallback_text = QString());
+QPixmap rawPixmap(const QString &name);
 QIcon icon(const QString &name, int size, const QString &fallback_text = QString());
 }
 

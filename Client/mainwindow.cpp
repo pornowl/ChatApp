@@ -41,16 +41,16 @@
 #include "textbubble.h"
 #include "avatar.h"
 #include "groupdetail.h"
-#include "profiledialog.h"
+#include "userprofilepopup.h"
 #include "windowtitlebar.h"
 #include "theme.h"
 #include "windoweffects.h"
-#include "navicons.h"
+#include "icons/navicons.h"
 #include "contactmodel.h"
 #include "contactdelegate.h"
 #include "addfrienddialog.h"
 #include "detailwindow.h"
-#include "plusbutton.h"
+#include "icons/plusbutton.h"
 
 #include <QEvent>
 #include <QListView>
@@ -714,6 +714,7 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
             break;
         }
 
+        m_my_info.account = res->account;
         m_my_info.nickname = res->nickname;
         m_my_info.signature = res->signature;
         m_my_info.avatar = res->avatar;
@@ -2116,28 +2117,35 @@ void MainWindow::on_btnRejectRequest_clicked()
 void MainWindow::on_btnAvatar_clicked()
 {
     if (m_profile_dialog)
-        return;
-
-    auto *dlg = new ProfileDialog(this);
-    m_profile_dialog = dlg;
-    dlg->setProfile(m_my_info.nickname, m_my_info.signature, m_my_info.avatar);
-
-    connect(dlg, &ProfileDialog::saveRequested, this, [this, dlg]()
     {
-        Protocol::ProfileUpdateRequest req;
-        req.nickname = dlg->nickname();
-        req.signature = dlg->signature();
-        req.avatar = dlg->avatar();
-        if (req.nickname.isEmpty())
+        m_profile_dialog->showAt(ui->btnAvatar);
+        return;
+    }
+
+    auto *popup = new UserProfilePopup(this);
+    m_profile_dialog = popup;
+    popup->setProfile(m_my_info.nickname, m_my_info.account, m_my_info.signature,
+                      m_my_info.avatar);
+
+    connect(popup, &UserProfilePopup::profileChanged, this,
+            [this](const QString &nickname, const QString &account,
+                   const QString &signature, const QString &avatar)
+    {
+        if (nickname.isEmpty() || account.isEmpty())
             return;
+        Protocol::ProfileUpdateRequest req;
+        req.nickname = nickname;
+        req.account = account;
+        req.signature = signature;
+        req.avatar = avatar;
         m_sc->sendMessage(Protocol::MessageType::Profile_update, req.toJson());
-        dlg->accept();
     });
-    connect(dlg, &QDialog::finished, this, [this]()
+    connect(popup, &QObject::destroyed, this, [this]()
     {
         m_profile_dialog = nullptr;
     });
-    dlg->show();
+
+    popup->showAt(ui->btnAvatar);
 }
 
 void MainWindow::updatePresence(qint64 uid, bool online)
@@ -2251,6 +2259,7 @@ void MainWindow::applyTheme()
     }
 
     ui->scrollMsgs->verticalScrollBar()->setStyleSheet(t.scrollBarStyle());
+    ui->listChats->verticalScrollBar()->setStyleSheet(t.scrollBarStyle());
 
     if (m_btn_chat_more)
         m_btn_chat_more->setStyleSheet(QStringLiteral(

@@ -36,6 +36,7 @@ class QModelIndex;
 class QListView;
 class ContactModel;
 class AddFriendDialog;
+class UserProfilePopup;
 class DetailWindow;
 class GroupDetailWidget;
 class FriendDetailWidget;
@@ -278,7 +279,7 @@ private:
     QSizeGrip *m_size_grip = nullptr;
     QTimer *m_typing_timer = nullptr;
     QTimer *m_scrollbar_hide_timer = nullptr;
-    QDialog *m_profile_dialog = nullptr;
+    UserProfilePopup *m_profile_dialog = nullptr;
     qint64 m_last_typing_ms = 0;
 
     // 一次邀请多个好友：收齐回执后弹一个汇总

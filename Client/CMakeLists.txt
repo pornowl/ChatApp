@@ -31,16 +31,21 @@ qt_add_executable(ChatClient
     textbubble.h textbubble.cpp textbubble.ui
     groupdetail.h groupdetail.cpp
     frienddetail.h frienddetail.cpp
-    profiledialog.h profiledialog.cpp
+    userprofilepopup.h userprofilepopup.cpp
+    userbaseinfowidget.h userbaseinfowidget.cpp
+    avatarbutton.h avatarbutton.cpp
+    avatarcropdialog.h avatarcropdialog.cpp
     windowtitlebar.h windowtitlebar.cpp
     theme.h theme.cpp
     windoweffects.h windoweffects.cpp
-    navicons.h navicons.cpp
+    icons/cameraicon.h icons/cameraicon.cpp
+    icons/editicon.h icons/editicon.cpp
+    icons/navicons.h icons/navicons.cpp
+    icons/plusbutton.h icons/plusbutton.cpp
     contactmodel.h contactmodel.cpp
     contactdelegate.h contactdelegate.cpp
     addfrienddialog.h addfrienddialog.cpp
     detailwindow.h detailwindow.cpp
-    plusbutton.h plusbutton.cpp
     ../Common/passwordhash.h
 )
 

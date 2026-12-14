@@ -319,8 +319,7 @@ void ChatServer::handleFriendSearchMsg(QTcpSocket *sc, const Protocol::MessageDa
     {
         QSqlQuery q;
         q.prepare("SELECT user_id, account, nickname, avatar, signature FROM users "
-                  "WHERE user_id != ? AND account = ? COLLATE NOCASE LIMIT 1;");
-        q.addBindValue(me);
+                  "WHERE account = ? COLLATE NOCASE LIMIT 1;");
         q.addBindValue(keyword);
 
         if (q.exec())
@@ -353,7 +352,7 @@ void ChatServer::handleFriendSearchMsg(QTcpSocket *sc, const Protocol::MessageDa
     {
         is_friend.bindValue(0, me);
         is_friend.bindValue(1, c.id);
-        c.is_friend = is_friend.exec() && is_friend.next();
+        c.is_friend = (c.id == me) || (is_friend.exec() && is_friend.next());
 
         is_pending.bindValue(0, me);
         is_pending.bindValue(1, c.id);

@@ -18,6 +18,7 @@ public:
     void setTitle(const QString &title);
     void setMaximized(bool maximized);
     void setMaximizeVisible(bool visible);
+    void setThemeVisible(bool visible);
     void setDark(bool dark);
 
 signals:

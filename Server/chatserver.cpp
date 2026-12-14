@@ -441,6 +441,7 @@ void ChatServer::initServer()
     sql = "CREATE TABLE IF NOT EXISTS groups("
           "group_id INTEGER PRIMARY KEY,"
           "name TEXT NOT NULL,"
+          "avatar TEXT NOT NULL DEFAULT '',"
           "owner_id INTEGER NOT NULL,"
           "created_at INTEGER NOT NULL,"
           "profile_version INTEGER NOT NULL DEFAULT 1,"
@@ -464,6 +465,25 @@ void ChatServer::initServer()
                 "ALTER TABLE groups ADD COLUMN profile_version INTEGER NOT NULL DEFAULT 1;")))
         {
             LOG_CRITICAL() << "补充 groups.profile_version 失败:" << q.lastError().text();
+            return;
+        }
+    }
+
+    // 兼容没有群头像字段的旧库
+    {
+        QSqlQuery info(db);
+        bool has_avatar = false;
+        if (info.exec(QStringLiteral("PRAGMA table_info(groups);")))
+        {
+            while (info.next())
+                if (info.value(1).toString() == QStringLiteral("avatar"))
+                    has_avatar = true;
+        }
+        if (!has_avatar
+            && !q.exec(QStringLiteral(
+                "ALTER TABLE groups ADD COLUMN avatar TEXT NOT NULL DEFAULT '';")))
+        {
+            LOG_CRITICAL() << "补充 groups.avatar 失败:" << q.lastError().text();
             return;
         }
     }

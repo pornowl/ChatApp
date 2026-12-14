@@ -49,7 +49,7 @@ bool ChatServer::buildGroupMemberList(qint64 group_id, Protocol::GroupMemberList
     res.group_id = group_id;
 
     QSqlQuery g;
-    g.prepare("SELECT name, owner_id, profile_version FROM groups WHERE group_id = ?;");
+    g.prepare("SELECT name, owner_id, profile_version, avatar FROM groups WHERE group_id = ?;");
     g.addBindValue(group_id);
 
     if (!g.exec() || !g.next())
@@ -61,6 +61,7 @@ bool ChatServer::buildGroupMemberList(qint64 group_id, Protocol::GroupMemberList
     res.group_name = g.value(0).toString();
     res.owner_id = g.value(1).toLongLong();
     res.profile_version = g.value(2).toInt();
+    res.group_avatar = g.value(3).toString();
 
     QSqlQuery q;
     q.prepare("SELECT u.user_id, u.account, u.nickname, u.avatar, u.signature, "
@@ -197,7 +198,7 @@ ChatServer::buildGroupLists(const QList<qint64> &user_ids)
             placeholders.append(QStringLiteral("?"));
 
         QSqlQuery q;
-        q.prepare("SELECT gm.user_id, g.group_id, g.name, g.owner_id, g.profile_version, COUNT(m2.user_id) "
+        q.prepare("SELECT gm.user_id, g.group_id, g.name, g.owner_id, g.profile_version, COUNT(m2.user_id), g.avatar "
                   "FROM group_members gm "
                   "JOIN groups g ON g.group_id = gm.group_id "
                   "LEFT JOIN group_members m2 ON m2.group_id = g.group_id "
@@ -224,6 +225,7 @@ ChatServer::buildGroupLists(const QList<qint64> &user_ids)
             info.owner_id     = q.value(3).toLongLong();
             info.profile_version = q.value(4).toInt();
             info.member_count = q.value(5).toInt();
+            info.avatar = q.value(6).toString();
 
             result[user_id].groups.append(info);
         }

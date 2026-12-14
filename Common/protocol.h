@@ -876,11 +876,13 @@ struct OperationResult
 struct GroupCreateRequest
 {
     QString name;
+    QString avatar;
 
     QJsonObject toJson() const
     {
         QJsonObject obj;
         obj[Field::GROUP_NAME] = name;
+        obj[Field::AVATAR] = avatar;
         return obj;
     }
 
@@ -888,7 +890,8 @@ struct GroupCreateRequest
     {
         if (!obj.contains(Field::GROUP_NAME) || !obj[Field::GROUP_NAME].isString())
             return std::nullopt;
-        return GroupCreateRequest{obj[Field::GROUP_NAME].toString()};
+        return GroupCreateRequest{obj[Field::GROUP_NAME].toString(),
+                                  obj[Field::AVATAR].toString()};
     }
 };
 
@@ -897,6 +900,7 @@ struct GroupCreateResult
     bool    ok = false;
     qint64  group_id = 0;
     QString name;
+    QString avatar;
     QString err;
 
     QJsonObject toJson() const
@@ -905,6 +909,7 @@ struct GroupCreateResult
         obj[Field::RES] = ok;
         obj[Field::GROUP_ID] = static_cast<double>(group_id);
         obj[Field::GROUP_NAME] = name;
+        obj[Field::AVATAR] = avatar;
         obj[Field::ERR] = err;
         return obj;
     }
@@ -918,6 +923,7 @@ struct GroupCreateResult
         r.ok = obj[Field::RES].toBool();
         r.group_id = static_cast<qint64>(obj[Field::GROUP_ID].toDouble());
         r.name = obj[Field::GROUP_NAME].toString();
+        r.avatar = obj[Field::AVATAR].toString();
         r.err = obj[Field::ERR].toString();
         return r;
     }
@@ -1102,6 +1108,7 @@ struct GroupInfo
     qint64  group_id = 0;
     qint64  owner_id = 0;       // 群主 user_id
     QString name;
+    QString avatar;
     int     member_count = 0;
     int     profile_version = 0; // 成员资料版本：和本地缓存比较，决定是否拉快照
 
@@ -1111,6 +1118,7 @@ struct GroupInfo
         obj[Field::GROUP_ID] = static_cast<double>(group_id);
         obj[Field::OWNER_ID] = static_cast<double>(owner_id);
         obj[Field::GROUP_NAME] = name;
+        obj[Field::AVATAR] = avatar;
         obj[Field::MEMBER_COUNT] = member_count;
         obj[Field::PROFILE_VERSION] = profile_version;
         return obj;
@@ -1125,6 +1133,7 @@ struct GroupInfo
         g.group_id = static_cast<qint64>(obj[Field::GROUP_ID].toDouble());
         g.owner_id = static_cast<qint64>(obj[Field::OWNER_ID].toDouble());
         g.name = obj[Field::GROUP_NAME].toString();
+        g.avatar = obj[Field::AVATAR].toString();
         g.member_count = obj[Field::MEMBER_COUNT].toInt();
         g.profile_version = obj[Field::PROFILE_VERSION].toInt();
         return g;
@@ -1238,6 +1247,7 @@ struct GroupMemberListResult
     QString err;
     qint64  group_id = 0;
     QString group_name;
+    QString group_avatar;
     qint64  owner_id = 0;
     int     profile_version = 0;
     QList<GroupMemberInfo> members;
@@ -1249,6 +1259,7 @@ struct GroupMemberListResult
         obj[Field::ERR] = err;
         obj[Field::GROUP_ID] = static_cast<double>(group_id);
         obj[Field::GROUP_NAME] = group_name;
+        obj[Field::AVATAR] = group_avatar;
         obj[Field::OWNER_ID] = static_cast<double>(owner_id);
         obj[Field::PROFILE_VERSION] = profile_version;
         QJsonArray arr;
@@ -1270,6 +1281,7 @@ struct GroupMemberListResult
         r.err = obj[Field::ERR].toString();
         r.group_id = static_cast<qint64>(obj[Field::GROUP_ID].toDouble());
         r.group_name = obj[Field::GROUP_NAME].toString();
+        r.group_avatar = obj[Field::AVATAR].toString();
         r.owner_id = static_cast<qint64>(obj[Field::OWNER_ID].toDouble());
         r.profile_version = obj[Field::PROFILE_VERSION].toInt();
 

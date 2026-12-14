@@ -78,7 +78,8 @@ public:
 
     // 打开详情时先调用：清掉上一个群的内容
     void setGroup(qint64 group_id, qint64 my_id);
-    void setGroupInfo(const QString &name, qint64 owner_id, int member_count);
+    void setGroupInfo(const QString &name, qint64 owner_id, int member_count,
+                      const QString &avatar = QString());
     void setGroupRemark(const QString &remark);
     QString groupRemark() const { return m_group_remark; }
     void setMembers(const QList<Protocol::GroupMemberInfo> &members);

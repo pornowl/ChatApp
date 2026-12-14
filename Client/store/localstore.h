@@ -96,7 +96,7 @@ public:
     bool upsertGroups(const QList<Protocol::GroupInfo> &groups);
     bool groupInfo(qint64 group_id, Protocol::GroupInfo &out) const;
     bool updateGroupInfo(qint64 group_id, const QString &name, qint64 owner_id,
-                         int member_count, int profile_version);
+                         int member_count, int profile_version, const QString &avatar);
     QString groupRemark(qint64 group_id) const;
     bool setGroupRemark(qint64 group_id, const QString &remark);
 

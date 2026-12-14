@@ -24,7 +24,7 @@ AddFriendDialog::AddFriendDialog(ChatClient *client, QWidget *parent)
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowTitle(QStringLiteral("添加好友"));
     setWindowIcon(QIcon(QStringLiteral(":/app.ico")));
-    setFixedSize(470, 390);
+    setFixedSize(470, 340);
 
     m_title_bar = new WindowTitleBar(QStringLiteral("添加好友"), this);
     m_title_bar->setMaximizeVisible(false);
@@ -228,11 +228,20 @@ void AddFriendDialog::showCandidate(const Protocol::FriendCandidate &candidate)
     m_send->setEnabled(can_send);
     m_message->setEnabled(can_send);
     if (candidate.is_friend)
-        setStatus(QStringLiteral("你们已经是好友"));
-    else if (candidate.requested)
-        setStatus(QStringLiteral("已经发送过申请，等待对方处理"));
-    else
+    {
+        m_send->setText(QStringLiteral("你们已经是好友，不可重复申请"));
         setStatus(QString());
+    }
+    else if (candidate.requested)
+    {
+        m_send->setText(QStringLiteral("已发送好友申请"));
+        setStatus(QStringLiteral("已经发送过申请，等待对方处理"));
+    }
+    else
+    {
+        m_send->setText(QStringLiteral("发送好友申请"));
+        setStatus(QString());
+    }
 
     m_stack->setCurrentWidget(m_result_page);
     if (can_send)

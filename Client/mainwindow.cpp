@@ -8,7 +8,6 @@
 #include <QTimer>
 #include <QUuid>
 #include <QMessageBox>
-#include <QInputDialog>
 #include <QLineEdit>
 #include <QMenu>
 #include <QToolTip>
@@ -49,6 +48,9 @@
 #include "contactmodel.h"
 #include "contactdelegate.h"
 #include "addfrienddialog.h"
+#include "creategroupdialog.h"
+#include "invitefriendsdialog.h"
+#include "confirmdialog.h"
 #include "detailwindow.h"
 #include "icons/plusbutton.h"
 
@@ -132,6 +134,7 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
     connect(ui->listGroups, &QListView::clicked, this, &MainWindow::on_listGroups_clicked);
 
     m_title_bar = new WindowTitleBar(QStringLiteral("MyChat"), this);
+    m_title_bar->setThemeVisible(true);
     m_title_bar->setGeometry(1, 1, width() - 2, 36);
     m_title_bar->setDark(AppTheme::instance().isDark());
     m_title_bar->raise();
@@ -922,6 +925,7 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         }
 
         m_group_names.insert(res->group_id, res->name);
+        m_group_avatars.insert(res->group_id, res->avatar);
 
         m_sc->sendMessage(Protocol::MessageType::Group_list, {});
         openConversation(ContactType::Group, res->group_id, res->name);
@@ -1031,7 +1035,8 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
 
         if (m_store.isOpen())
             m_store.updateGroupInfo(res->group_id, res->group_name, res->owner_id,
-                                    res->members.size(), res->profile_version);
+                                    res->members.size(), res->profile_version,
+                                    res->group_avatar);
 
         if (res->group_id == m_detail_group_id)
         {
@@ -1039,7 +1044,9 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
             for (const auto &m : res->members)
                 m_group_members.insert(m.user_id, m);
 
-            m_group_detail->setGroupInfo(res->group_name, res->owner_id, res->members.size());
+            m_group_avatars.insert(res->group_id, res->group_avatar);
+            m_group_detail->setGroupInfo(res->group_name, res->owner_id, res->members.size(),
+                                         res->group_avatar);
             m_group_detail->setMembers(res->members);
             m_group_detail->setMyNickname(m_my_group_nicknames.value(res->group_id,
                                                                      m_my_info.nickname));
@@ -1134,7 +1141,8 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         if (res->group_id == m_detail_group_id)
         {
             m_group_detail->setGroupInfo(res->name, m_group_owners.value(res->group_id),
-                                         m_group_member_counts.value(res->group_id));
+                                         m_group_member_counts.value(res->group_id),
+                                         m_group_avatars.value(res->group_id));
             m_group_detail->endGroupNameEdit();
             m_group_detail->showStatus(QStringLiteral("群名称已修改"));
         }
@@ -1768,6 +1776,10 @@ QListWidgetItem *MainWindow::ensureConversation(ContactType type, qint64 id, con
         Protocol::GroupInfo g;
         if (m_store.groupInfo(id, g) && !g.name.isEmpty())
             display_title = g.name;
+        if (!g.avatar.isEmpty())
+            avatar_name = g.avatar;
+        else if (m_group_avatars.contains(id))
+            avatar_name = m_group_avatars.value(id);
     }
 
     auto *item = new QListWidgetItem;
@@ -2739,7 +2751,8 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
                 }
             }
             if (!resize_click && clicked && !m_detail_window->isAncestorOf(clicked)
-                && clicked->window() != m_detail_window)
+                && clicked->window() != m_detail_window
+                && !qobject_cast<QDialog *>(clicked->window()))
             {
                 closeDetailWindow();
             }
@@ -2959,6 +2972,7 @@ void MainWindow::rebuildGroupColumn(const QList<Protocol::GroupInfo> &groups)
     for (const auto &g : groups)
     {
         m_group_names.insert(g.group_id, g.name);
+        m_group_avatars.insert(g.group_id, g.avatar);
         m_group_owners[g.group_id] = g.owner_id;
         m_group_member_counts[g.group_id] = g.member_count;
         m_group_profile_versions[g.group_id] = g.profile_version;
@@ -2972,7 +2986,7 @@ void MainWindow::rebuildGroupColumn(const QList<Protocol::GroupInfo> &groups)
             updateContactName(ContactType::Group, g.group_id, display);
 
         addContact(ContactType::Group, g.group_id, display,
-                   QStringLiteral("%1 位成员").arg(g.member_count), QString());
+                   QStringLiteral("%1 位成员").arg(g.member_count), g.avatar);
     }
 
     if (groups.isEmpty())
@@ -3011,15 +3025,15 @@ void MainWindow::refreshGroupRequestList()
 
 void MainWindow::on_btnCreateGroup_clicked()
 {
-    bool ok = false;
-    const QString name = QInputDialog::getText(this, QStringLiteral("创建群聊"),
-                                               QStringLiteral("群名称（最多 20 字）："),
-                                               QLineEdit::Normal, QString(), &ok);
-    if (!ok || name.trimmed().isEmpty())
+    CreateGroupDialog dialog(this);
+    if (dialog.exec() != QDialog::Accepted)
         return;
 
     Protocol::GroupCreateRequest req;
-    req.name = name.trimmed();
+    req.name = dialog.groupName();
+    req.avatar = dialog.avatarData();
+    if (req.name.isEmpty() || req.avatar.isEmpty())
+        return;
     m_sc->sendMessage(Protocol::MessageType::Group_create, req.toJson());
 }
 
@@ -3168,7 +3182,8 @@ void MainWindow::openGroupDetail()
     const QString name = m_group_names.value(m_detail_group_id, ui->labelChatTitle->text());
     m_group_detail->setGroup(m_detail_group_id, m_my_info.uid);
     m_group_detail->setGroupInfo(name, m_group_owners.value(m_detail_group_id),
-                                 m_group_member_counts.value(m_detail_group_id));
+                                 m_group_member_counts.value(m_detail_group_id),
+                                 m_group_avatars.value(m_detail_group_id));
     const QString remark = m_store.isOpen()
                                ? m_store.groupRemark(m_detail_group_id)
                                : m_group_remarks.value(m_detail_group_id);
@@ -3270,12 +3285,10 @@ void MainWindow::onDeleteFriend(qint64 uid)
     if (uid <= 0)
         return;
 
-    const QMessageBox::StandardButton answer = QMessageBox::question(
-        this, QStringLiteral("删除好友"),
-        QStringLiteral("确定删除该好友吗？聊天记录不会删除。"),
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-
-    if (answer != QMessageBox::Yes)
+    ConfirmDialog confirm(QStringLiteral("删除好友"),
+                          QStringLiteral("确定删除该好友吗？聊天记录不会删除。"),
+                          QStringLiteral("删除"), this);
+    if (confirm.exec() != QDialog::Accepted)
         return;
 
     m_friend_detail->setDeleteEnabled(false);
@@ -3291,12 +3304,10 @@ void MainWindow::onLeaveGroup()
     if (m_current_peer_type != ContactType::Group || m_current_peer_id <= 0)
         return;
 
-    const QMessageBox::StandardButton answer = QMessageBox::question(
-        this, QStringLiteral("退出群聊"),
-        QStringLiteral("确定退出该群聊吗？聊天记录不会删除。"),
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-
-    if (answer != QMessageBox::Yes)
+    ConfirmDialog confirm(QStringLiteral("退出群聊"),
+                          QStringLiteral("确定退出该群聊吗？聊天记录不会删除。"),
+                          QStringLiteral("退出"), this);
+    if (confirm.exec() != QDialog::Accepted)
         return;
 
     if (m_group_detail)
@@ -3466,22 +3477,14 @@ void MainWindow::inviteFriendsToGroup()
         return;
     }
 
-    // 好友里排除自己和已经在群里的
+    // 好友全部展示；已经在群里的项在对话框中勾选并禁用。
     QList<Protocol::FriendInfo> candidates;
     for (auto it = m_friends.constBegin(); it != m_friends.constEnd(); ++it)
     {
         const Protocol::FriendInfo &f = it.value();
         if (f.id == m_my_info.uid)
             continue;
-        if (m_group_members.contains(f.id))
-            continue;
         candidates.append(f);
-    }
-
-    if (candidates.isEmpty())
-    {
-        m_group_detail->showStatus(QStringLiteral("没有可以邀请的好友了（好友可能已经在群里）"), true);
-        return;
     }
 
     std::sort(candidates.begin(), candidates.end(),
@@ -3492,53 +3495,24 @@ void MainWindow::inviteFriendsToGroup()
         return an.localeAwareCompare(bn) < 0;
     });
 
-    QDialog dlg(this);
-    dlg.setWindowTitle(QStringLiteral("邀请好友进群"));
-    dlg.setMinimumSize(320, 420);
-
-    auto *layout = new QVBoxLayout(&dlg);
-    layout->setContentsMargins(16, 16, 16, 12);
-    layout->setSpacing(8);
-
-    auto *hint = new QLabel(QStringLiteral("勾选好友后点“邀请”。群主邀请会直接入群，其他成员邀请需要群主同意。"),
-                            &dlg);
-    hint->setWordWrap(true);
-    hint->setStyleSheet(QStringLiteral("color:#888888; font-size:12px;"));
-    layout->addWidget(hint);
-
-    auto *list = new QListWidget(&dlg);
-    list->setIconSize(QSize(32, 32));
-    for (const Protocol::FriendInfo &f : candidates)
-    {
-        const QString shown = f.nickname.isEmpty() ? f.account : f.nickname;
-        auto *item = new QListWidgetItem(QStringLiteral("%1（%2）").arg(shown, f.account), list);
-        item->setIcon(Avatar::icon(f.avatar, 32, shown));
-        item->setData(Qt::UserRole, f.id);
-        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        item->setCheckState(Qt::Unchecked);
-    }
-    layout->addWidget(list, 1);
-
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("邀请"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
-    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-    layout->addWidget(buttons);
-
+    const qint64 group_id = m_detail_group_id;
+    QSet<qint64> member_ids;
+    for (auto it = m_group_members.constBegin(); it != m_group_members.constEnd(); ++it)
+        member_ids.insert(it.key());
+    InviteFriendsDialog dlg(candidates, member_ids, this);
     if (dlg.exec() != QDialog::Accepted)
         return;
 
-    int expected = 0;
-    for (int i = 0; i < list->count(); ++i)
-    {
-        QListWidgetItem *item = list->item(i);
-        if (!item || item->checkState() != Qt::Checked)
-            continue;
+    const QList<qint64> selected = dlg.selectedIds();
+    if (selected.isEmpty())
+        return;
 
+    int expected = 0;
+    for (qint64 to_id : selected)
+    {
         Protocol::GroupInviteRequest req;
-        req.group_id = m_detail_group_id;
-        req.to_id = item->data(Qt::UserRole).toLongLong();
+        req.group_id = group_id;
+        req.to_id = to_id;
         req.message = QStringLiteral("%1 邀请好友加入群聊").arg(m_my_info.nickname);
 
         if (!m_sc->sendMessage(Protocol::MessageType::Group_invite, req.toJson()).isEmpty())
@@ -3547,7 +3521,8 @@ void MainWindow::inviteFriendsToGroup()
 
     if (expected == 0)
     {
-        m_group_detail->showStatus(QStringLiteral("未连接服务器，邀请没有发出去"), true);
+        if (m_detail_group_id > 0)
+            m_group_detail->showStatus(QStringLiteral("未连接服务器，邀请没有发出去"), true);
         return;
     }
 

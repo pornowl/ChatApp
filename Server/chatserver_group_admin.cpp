@@ -13,6 +13,7 @@ void ChatServer::handleGroupCreateMsg(QTcpSocket *sc, const Protocol::MessageDat
     Protocol::GroupCreateResult res;
 
     const QString name = req ? req->name.trimmed() : QString();
+    const QString avatar = req ? req->avatar : QString();
 
     if (me.m_user_id <= 0)
     {
@@ -29,6 +30,16 @@ void ChatServer::handleGroupCreateMsg(QTcpSocket *sc, const Protocol::MessageDat
         res.ok = false;
         res.err = QStringLiteral("群名称最多 20 个字");
     }
+    else if (avatar.isEmpty())
+    {
+        res.ok = false;
+        res.err = QStringLiteral("请选择群头像");
+    }
+    else if (avatar.size() > 512 * 1024)
+    {
+        res.ok = false;
+        res.err = QStringLiteral("群头像数据过大");
+    }
     else
     {
         // 随机 6 位群号，冲突就重试
@@ -38,10 +49,11 @@ void ChatServer::handleGroupCreateMsg(QTcpSocket *sc, const Protocol::MessageDat
             const qint64 candidate = QRandomGenerator::global()->bounded(100000, 1000000);
 
             QSqlQuery q;
-            q.prepare("INSERT OR IGNORE INTO groups(group_id, name, owner_id, created_at) "
-                      "VALUES (?, ?, ?, ?);");
+            q.prepare("INSERT OR IGNORE INTO groups(group_id, name, avatar, owner_id, created_at) "
+                      "VALUES (?, ?, ?, ?, ?);");
             q.addBindValue(candidate);
             q.addBindValue(name);
+            q.addBindValue(avatar);
             q.addBindValue(me.m_user_id);
             q.addBindValue(QDateTime::currentMSecsSinceEpoch());
             if (q.exec() && q.numRowsAffected() > 0)
@@ -67,6 +79,7 @@ void ChatServer::handleGroupCreateMsg(QTcpSocket *sc, const Protocol::MessageDat
             res.ok = true;
             res.group_id = group_id;
             res.name = name;
+            res.avatar = avatar;
         }
     }
 

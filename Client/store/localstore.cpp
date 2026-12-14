@@ -258,6 +258,7 @@ bool LocalStore::initSchema()
         "CREATE TABLE IF NOT EXISTS group_info("
         "group_id INTEGER PRIMARY KEY,"
         "name TEXT NOT NULL DEFAULT '',"
+        "avatar TEXT NOT NULL DEFAULT '',"
         "owner_id INTEGER NOT NULL DEFAULT 0,"
         "member_count INTEGER NOT NULL DEFAULT 0,"
         "profile_version INTEGER NOT NULL DEFAULT 0,"
@@ -281,6 +282,19 @@ bool LocalStore::initSchema()
         if (!has_remark
             && !q.exec(QStringLiteral("ALTER TABLE group_info ADD COLUMN remark TEXT NOT NULL DEFAULT '';")))
             qWarning() << "group_info 添加 remark 字段失败:" << q.lastError().text();
+    }
+    {
+        QSqlQuery info(db);
+        bool has_avatar = false;
+        if (info.exec(QStringLiteral("PRAGMA table_info(group_info);")))
+        {
+            while (info.next())
+                if (info.value(1).toString() == QStringLiteral("avatar"))
+                    has_avatar = true;
+        }
+        if (!has_avatar
+            && !q.exec(QStringLiteral("ALTER TABLE group_info ADD COLUMN avatar TEXT NOT NULL DEFAULT '';")))
+            qWarning() << "group_info 添加 avatar 字段失败:" << q.lastError().text();
     }
 
     const QString systemSql =
@@ -780,10 +794,10 @@ bool LocalStore::upsertGroups(const QList<Protocol::GroupInfo> &groups)
         return false;
 
     QSqlQuery q(db);
-    q.prepare("INSERT INTO group_info(group_id, name, owner_id, member_count, profile_version, updated_at) "
-              "VALUES (?, ?, ?, ?, ?, ?) "
+    q.prepare("INSERT INTO group_info(group_id, name, avatar, owner_id, member_count, profile_version, updated_at) "
+              "VALUES (?, ?, ?, ?, ?, ?, ?) "
               "ON CONFLICT(group_id) DO UPDATE SET "
-              "name = excluded.name, owner_id = excluded.owner_id, "
+              "name = excluded.name, avatar = excluded.avatar, owner_id = excluded.owner_id, "
               "member_count = excluded.member_count, profile_version = excluded.profile_version, "
               "updated_at = excluded.updated_at;");
 
@@ -792,6 +806,7 @@ bool LocalStore::upsertGroups(const QList<Protocol::GroupInfo> &groups)
     {
         q.addBindValue(g.group_id);
         q.addBindValue(g.name.isNull() ? QStringLiteral("") : g.name);
+        q.addBindValue(g.avatar.isNull() ? QStringLiteral("") : g.avatar);
         q.addBindValue(g.owner_id);
         q.addBindValue(g.member_count);
         q.addBindValue(g.profile_version);
@@ -818,7 +833,7 @@ bool LocalStore::groupInfo(qint64 group_id, Protocol::GroupInfo &out) const
         return false;
 
     QSqlQuery q(db);
-    q.prepare("SELECT name, owner_id, member_count, profile_version "
+    q.prepare("SELECT name, owner_id, member_count, profile_version, avatar "
               "FROM group_info WHERE group_id = ?;");
     q.addBindValue(group_id);
     if (!q.exec() || !q.next())
@@ -829,6 +844,7 @@ bool LocalStore::groupInfo(qint64 group_id, Protocol::GroupInfo &out) const
     out.owner_id = q.value(1).toLongLong();
     out.member_count = q.value(2).toInt();
     out.profile_version = q.value(3).toInt();
+    out.avatar = q.value(4).toString();
     return true;
 }
 
@@ -861,11 +877,12 @@ bool LocalStore::setGroupRemark(qint64 group_id, const QString &remark)
 }
 
 bool LocalStore::updateGroupInfo(qint64 group_id, const QString &name, qint64 owner_id,
-                                 int member_count, int profile_version)
+                                 int member_count, int profile_version, const QString &avatar)
 {
     Protocol::GroupInfo info;
     info.group_id = group_id;
     info.name = name;
+    info.avatar = avatar;
     info.owner_id = owner_id;
     info.member_count = member_count;
     info.profile_version = profile_version;

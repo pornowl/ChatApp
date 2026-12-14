@@ -254,6 +254,7 @@ private:
 
     // groups
     QHash<qint64, QString> m_group_names;
+    QHash<qint64, QString> m_group_avatars;
     QHash<qint64, qint64>  m_group_owners;        // group_id -> owner user_id
     QHash<qint64, int>     m_group_member_counts; // group_id -> 成员数
     QHash<QString, Protocol::GroupRequestPush> m_pending_group_requests;

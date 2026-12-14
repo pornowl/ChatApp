@@ -615,7 +615,8 @@ void GroupDetailWidget::setGroup(qint64 group_id, qint64 my_id){
     updateGridHeight();
 }
 
-void GroupDetailWidget::setGroupInfo(const QString &name, qint64 owner_id, int member_count)
+void GroupDetailWidget::setGroupInfo(const QString &name, qint64 owner_id, int member_count,
+                                     const QString &avatar)
 {
     m_group_name = name;
     m_owner_id = owner_id;
@@ -628,7 +629,7 @@ void GroupDetailWidget::setGroupInfo(const QString &name, qint64 owner_id, int m
     if (m_group_id_label)
         m_group_id_label->setText(QStringLiteral("群号：%1").arg(m_group_id));
     if (m_avatar)
-        m_avatar->setPixmap(Avatar::pixmap(QString(), 56, name));
+        m_avatar->setPixmap(Avatar::pixmap(avatar, 56, name));
 
     if (member_count > 0)
         m_member_count = member_count;

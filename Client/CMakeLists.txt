@@ -45,6 +45,9 @@ qt_add_executable(ChatClient
     contactmodel.h contactmodel.cpp
     contactdelegate.h contactdelegate.cpp
     addfrienddialog.h addfrienddialog.cpp
+    creategroupdialog.h creategroupdialog.cpp
+    invitefriendsdialog.h invitefriendsdialog.cpp
+    confirmdialog.h confirmdialog.cpp
     detailwindow.h detailwindow.cpp
     ../Common/passwordhash.h
 )

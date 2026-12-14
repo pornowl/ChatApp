@@ -30,6 +30,7 @@ WindowTitleBar::WindowTitleBar(const QString &title, QWidget *parent)
     m_theme->setObjectName(QStringLiteral("btnTitleTheme"));
     m_theme->setText(QStringLiteral("☾"));
     m_theme->setToolTip(QStringLiteral("切换深色/浅色"));
+    m_theme->hide();   // 默认隐藏；只有主窗口提供全局主题切换
     connect(m_theme, &QToolButton::clicked, this, &WindowTitleBar::themeToggleRequested);
 
     auto *min = new QToolButton(this);
@@ -71,6 +72,12 @@ void WindowTitleBar::setMaximizeVisible(bool visible)
 {
     m_allow_maximize = visible;
     m_max->setVisible(visible);
+}
+
+void WindowTitleBar::setThemeVisible(bool visible)
+{
+    if (m_theme)
+        m_theme->setVisible(visible);
 }
 
 void WindowTitleBar::setDark(bool dark)

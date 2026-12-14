@@ -35,6 +35,7 @@ class QButtonGroup;
 class QModelIndex;
 class QListView;
 class QListWidget;
+class QSplitter;
 class ContactModel;
 class AddFriendDialog;
 class UserProfilePopup;
@@ -66,6 +67,7 @@ public:
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
+    bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
     void resizeEvent(QResizeEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
@@ -177,6 +179,7 @@ private:
     QString previewText(const QString &body, int kind) const;
     // local message search
     void runSearch(const QString &text);
+    void setListColumnWidth(int list_width);
     void hideSearchList();
     void updateSearchListGeometry();
     void showSearchScrollBar();
@@ -296,6 +299,9 @@ private:
     DetailWindow *m_detail_window = nullptr;
     WindowTitleBar *m_title_bar = nullptr;
     QSizeGrip *m_size_grip = nullptr;
+    QSplitter *m_main_splitter = nullptr;
+    QWidget *m_left_panel = nullptr;
+    bool m_list_width_customized = false;
     QTimer *m_typing_timer = nullptr;
     QTimer *m_scrollbar_hide_timer = nullptr;
     QTimer *m_bubble_scroll_settle_timer = nullptr;

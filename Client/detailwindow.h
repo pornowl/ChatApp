@@ -11,6 +11,8 @@ class QWidget;
 class DetailWindow : public QWidget
 {
 public:
+    static constexpr int DetailWidth = 368;
+
     explicit DetailWindow(QWidget *parent = nullptr);
 
     void addPage(QWidget *content, bool wrapScroll = false);

@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QIcon>
 
@@ -12,6 +13,11 @@ int main(int argc, char *argv[])
 {
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(
         Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
+
+    // 不要让一个需要原生窗口的子控件把同级的其它控件也强制成原生窗口。
+    // 否则主窗口内部会出现覆盖整个客户区的原生子窗口，鼠标命中测试会落到
+    // 子窗口上，主窗口的 WM_NCHITTEST 边缘缩放就收不到消息了。
+    QCoreApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings);
 
     QApplication app(argc, argv);
 

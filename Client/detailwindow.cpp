@@ -10,7 +10,7 @@ DetailWindow::DetailWindow(QWidget *parent)
 {
     setObjectName(QStringLiteral("detailWindow"));
     setAttribute(Qt::WA_StyledBackground, true);
-    setFixedWidth(368);
+    setFixedWidth(DetailWidth);
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(1, 1, 1, 1);

@@ -65,6 +65,8 @@
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
 #include <QScrollArea>
+#include <QSplitter>
+#include <QStyle>
 #include <QVBoxLayout>
 #include <QButtonGroup>
 
@@ -74,6 +76,14 @@
 #include <QTextEdit>
 #include <QMouseEvent>
 #include <QFile>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <windowsx.h>
+#endif
 
 // 图片边长超过该限制时不再实时渲染，改为文件消息发送。
 constexpr int kMaxInlineImageEdge = 1280;
@@ -117,6 +127,26 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
 {
     ui->setupUi(this);
     setWindowFlag(Qt::FramelessWindowHint, true);
+#ifdef Q_OS_WIN
+    // Qt 的无边框窗口是 WS_POPUP，没有 WS_THICKFRAME；
+    // 只有补上 WS_THICKFRAME，Windows 才会把 WM_NCHITTEST 返回的
+    // HTLEFT/HTRIGHT/... 真正当作系统缩放操作。Qt 对 FramelessWindowHint
+    // 的 WM_NCCALCSIZE 处理仍会把客户区铺满整个窗口，不会多出系统边框。
+    if (QGuiApplication::platformName() == QStringLiteral("windows"))
+    {
+        if (HWND hwnd = reinterpret_cast<HWND>(winId()))
+        {
+            const LONG_PTR style = GetWindowLongPtr(hwnd, GWL_STYLE);
+            if (!(style & WS_THICKFRAME))
+            {
+                SetWindowLongPtr(hwnd, GWL_STYLE, style | WS_THICKFRAME);
+                SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+                                 | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+            }
+        }
+    }
+#endif
     setWindowTitle(QStringLiteral("MyChat"));
     setWindowIcon(QIcon(QStringLiteral(":/app.ico")));
     setMinimumSize(900, 560);
@@ -128,6 +158,74 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
     }
     ui->horizontalLayout_4->setContentsMargins(1, 37, 1, 1);
 
+    // 左侧导航 + 会话列表和右侧聊天区放进 QSplitter，
+    // 拖动中间把手可以自由调整会话列表与聊天区的宽度。
+    {
+        QLayoutItem *left_item = ui->horizontalLayout_4->takeAt(0);
+        QLayout *left_layout = left_item ? left_item->layout() : nullptr;
+        // 子布局的 QLayoutItem 就是 QLayout 自身，不能 delete；
+        // 下面交给 m_left_panel 继续管理
+        if (!left_layout)
+            delete left_item;
+
+        QLayoutItem *chat_item = ui->horizontalLayout_4->takeAt(0);
+        delete chat_item;   // 只删除布局项包装，stackChat 控件本身保留
+
+        m_left_panel = new QWidget(this);
+        m_left_panel->setObjectName(QStringLiteral("leftPanel"));
+        m_left_panel->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+        if (left_layout)
+        {
+            left_layout->setParent(nullptr);
+            m_left_panel->setLayout(left_layout);
+            // 子布局变成顶层布局后会被套上窗口默认的 9px 边距，这里还原成 0，
+            // 保持原来的左边距和列表/聊天区起始位置不变
+            left_layout->setContentsMargins(0, 0, 0, 0);
+        }
+
+        // 头像区距离窗口左边界再远 2px：导航列增加 2px 左内边距；
+        // 同时把导航列与列表列之间的间距收 2px，列表的起始位置保持不变。
+        const QMargins nav_margins = ui->verticalLayout->contentsMargins();
+        ui->verticalLayout->setContentsMargins(nav_margins.left() + 2, nav_margins.top(),
+                                               nav_margins.right(), nav_margins.bottom());
+        int nav_spacing = ui->horizontalLayout_3->spacing();
+        if (nav_spacing < 0)
+        {
+            nav_spacing = style()->pixelMetric(QStyle::PM_LayoutHorizontalSpacing, nullptr, this);
+            if (nav_spacing < 0)
+                nav_spacing = 6;
+        }
+        ui->horizontalLayout_3->setSpacing(qMax(0, nav_spacing - 2));
+
+        ui->stackList->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        ui->horizontalLayout_3->setStretch(0, 0);
+        ui->horizontalLayout_3->setStretch(1, 1);
+
+        m_main_splitter = new QSplitter(Qt::Horizontal, this);
+        m_main_splitter->setObjectName(QStringLiteral("mainSplitter"));
+        m_main_splitter->setChildrenCollapsible(false);
+        m_main_splitter->setHandleWidth(6);
+        m_main_splitter->addWidget(m_left_panel);
+        m_main_splitter->addWidget(ui->stackChat);
+        m_main_splitter->setStretchFactor(0, 0);
+        m_main_splitter->setStretchFactor(1, 1);
+        ui->horizontalLayout_4->addWidget(m_main_splitter);
+
+        connect(m_main_splitter, &QSplitter::splitterMoved, this, [this](int, int)
+        {
+            m_list_width_customized = true;
+            if (m_search_list && m_search_list->isVisible())
+                updateSearchListGeometry();
+        });
+
+        // 布局完成后再把会话列表初始宽度对齐到原来的 220px
+        QTimer::singleShot(0, this, [this]()
+        {
+            if (m_main_splitter && !m_list_width_customized)
+                setListColumnWidth(ChatListWidth);
+        });
+    }
+
     // “添加好友 / 创建群聊”统一收进搜索栏右侧的 + 菜单
     auto *quick_add = new PlusButton(this);
     quick_add->setObjectName(QStringLiteral("btnQuickAdd"));
@@ -136,7 +234,6 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
     ui->btnQuickAdd->deleteLater();
     ui->btnQuickAdd = quick_add;
     connect(quick_add, &QPushButton::clicked, this, &MainWindow::on_btnQuickAdd_clicked);
-    ui->editSearch->setMaximumWidth(ChatListWidth - 36);
     ui->btnCreateGroup->setVisible(false);
 
     // 本地聊天记录搜索：输入框下方弹出的无边框结果列表，列表项复用 ChatItem
@@ -2217,8 +2314,8 @@ void MainWindow::openConversation(ContactType type, qint64 id, const QString &ti
     if (type == ContactType::Friend)
         updatePresence(id, m_online_by_user.value(id, false));
     ui->stackChat->setCurrentIndex(1);
-    ui->stackList->setMaximumWidth(ChatListWidth);   // 回到聊天页，列恢复窄宽度
-    ui->editSearch->setMaximumWidth(ChatListWidth - 36);
+    if (!m_list_width_customized)
+        setListColumnWidth(ChatListWidth);   // 用户没拖过把手时，回到聊天页恢复默认窄宽度
     ui->stackList->setCurrentIndex(0);
     ui->editInput->clear();
     ui->editInput->setFocus();
@@ -2754,6 +2851,12 @@ void MainWindow::applyTheme()
                                     .arg(t.css(t.cardBg())));
     ui->verticalLayout_3->setContentsMargins(10, 0, 10, 6);
     ui->verticalLayout_3->setSpacing(6);
+    // 聊天消息卡片的最小宽度要对齐群详情浮层宽度（浮层是按 scrollMsgs 右边缘定位的）。
+    // stackChat 还要加上聊天页左右 10px 的内边距，否则可见聊天区会比详情窄 20px。
+    const QMargins chat_margins = ui->verticalLayout_3->contentsMargins();
+    ui->scrollMsgs->setMinimumWidth(DetailWindow::DetailWidth);
+    ui->stackChat->setMinimumWidth(DetailWindow::DetailWidth
+                                   + chat_margins.left() + chat_margins.right());
     ui->scrollMsgs->setStyleSheet(QStringLiteral(
         "QScrollArea#scrollMsgs { background:%1; border:1px solid %2; border-radius:12px; }")
         .arg(t.css(t.cardBg()), t.css(t.borderColor())));
@@ -2770,6 +2873,14 @@ void MainWindow::applyTheme()
 
     ui->scrollMsgs->verticalScrollBar()->setStyleSheet(t.scrollBarStyle());
     ui->listChats->verticalScrollBar()->setStyleSheet(t.scrollBarStyle());
+
+    if (m_main_splitter)
+    {
+        // QSplitterHandle 只作为不可见的拖拽热区，悬停/按下都不画颜色条
+        m_main_splitter->setStyleSheet(QStringLiteral(
+            "QSplitter#mainSplitter { background:transparent; }"
+            "QSplitter#mainSplitter::handle { background:transparent; }"));
+    }
 
     if (m_search_list)
     {
@@ -2959,11 +3070,33 @@ void MainWindow::openSystemCenter()
     refreshSystemBadge();
 }
 
+void MainWindow::setListColumnWidth(int list_width)
+{
+    if (!m_main_splitter || !m_left_panel || !ui->stackList)
+        return;
+
+    const QList<int> sizes = m_main_splitter->sizes();
+    if (sizes.size() < 2)
+        return;
+
+    const int total = sizes.at(0) + sizes.at(1);
+    if (total <= 0)
+        return;
+
+    // 导航列宽 = 会话列表列在左侧面板内的起始 x
+    const int nav_width = ui->stackList->mapTo(m_left_panel, QPoint(0, 0)).x();
+    const int target_left = qBound(0, nav_width + list_width, total);
+    if (sizes.at(0) == target_left)
+        return;
+
+    m_main_splitter->setSizes({target_left, total - target_left});
+}
+
 void MainWindow::switchListPage(int index)
 {
     const int width = (index == 1) ? ContactsWidth : ChatListWidth;
-    ui->stackList->setMaximumWidth(width);
-    ui->editSearch->setMaximumWidth(qMax(120, width - 36));
+    if (!m_list_width_customized)
+        setListColumnWidth(width);
     ui->stackList->setCurrentIndex(index);
     applyNavIcons();
 
@@ -3291,6 +3424,66 @@ void MainWindow::sendImage(QImage img)
     uploadFileBytes(QStringLiteral("图片_%1.jpg")
                         .arg(QDateTime::currentDateTime().toString("HHmmss")),
                     bytes, false);
+}
+
+bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, qintptr *result)
+{
+#ifdef Q_OS_WIN
+    if (result && (eventType == "windows_generic_MSG" || eventType == "windows_dispatcher_MSG"))
+    {
+        MSG *msg = static_cast<MSG *>(message);
+        if (msg && msg->message == WM_NCHITTEST && !isMaximized() && !isFullScreen())
+        {
+            RECT rect;
+            if (GetWindowRect(msg->hwnd, &rect))
+            {
+                const int x = GET_X_LPARAM(msg->lParam);
+                const int y = GET_Y_LPARAM(msg->lParam);
+
+                // 只在窗口矩形内判断；边框宽度按 DPI 缩放
+                if (x >= rect.left && x < rect.right
+                    && y >= rect.top && y < rect.bottom)
+                {
+                    const int border = qMax(4, qRound(6 * devicePixelRatioF()));
+                    const bool left = x < rect.left + border;
+                    const bool right = x >= rect.right - border;
+                    const bool top = y < rect.top + border;
+                    const bool bottom = y >= rect.bottom - border;
+
+                    LRESULT hit = 0;
+                    if (top && left)
+                        hit = HTTOPLEFT;
+                    else if (top && right)
+                        hit = HTTOPRIGHT;
+                    else if (bottom && left)
+                        hit = HTBOTTOMLEFT;
+                    else if (bottom && right)
+                        hit = HTBOTTOMRIGHT;
+                    else if (left)
+                        hit = HTLEFT;
+                    else if (right)
+                        hit = HTRIGHT;
+                    else if (top)
+                        hit = HTTOP;
+                    else if (bottom)
+                        hit = HTBOTTOM;
+
+                    if (hit != 0)
+                    {
+                        *result = static_cast<qintptr>(hit);
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+#else
+    Q_UNUSED(eventType);
+    Q_UNUSED(message);
+    Q_UNUSED(result);
+#endif
+
+    return QWidget::nativeEvent(eventType, message, result);
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)

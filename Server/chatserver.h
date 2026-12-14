@@ -137,6 +137,7 @@ private:
     void handleGroupRenameMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleGroupInviteMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleGroupLeaveMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
+    void handleGroupRemoveMemberMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
 
     void sendGroupList(QTcpSocket *sc);
     void sendGroupListResult(QTcpSocket *sc, const Protocol::GroupListResponse &list);
@@ -147,7 +148,7 @@ private:
     void bumpGroupProfileVersion(qint64 group_id);
     void pushGroupMemberList(qint64 group_id);
     void pushGroupListToMembers(qint64 group_id);
-    void pushGroupRename(qint64 group_id, const QString &name);
+    void pushGroupRename(qint64 group_id, const QString &name, const QString &avatar);
     void broadcastPresence(qint64 user_id, bool online);
     void broadcastProfileUpdated(qint64 user_id);
     QList<qint64> relatedUserIds(qint64 user_id) const;

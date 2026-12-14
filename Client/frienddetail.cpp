@@ -1,4 +1,5 @@
 #include "frienddetail.h"
+#include "baseprofile.h"
 #include "avatar.h"
 #include "groupdetail.h"
 #include "theme.h"
@@ -43,31 +44,31 @@ FriendDetailWidget::FriendDetailWidget(QWidget *parent)
     m_profile_row = new QWidget(m_content);
     m_profile_row->setObjectName(QStringLiteral("friendProfileRow"));
     m_profile_row->setAttribute(Qt::WA_StyledBackground, true);
-    m_profile_row->setFixedHeight(92);
-    m_profile_row->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    auto *profile_layout = new QHBoxLayout(m_profile_row);
-    profile_layout->setContentsMargins(14, 14, 14, 14);
-    profile_layout->setSpacing(12);
-    profile_layout->setAlignment(Qt::AlignVCenter);
-
-    m_avatar = new QLabel(m_profile_row);
-    m_avatar->setFixedSize(64, 64);
-    m_avatar->setAlignment(Qt::AlignCenter);
-    profile_layout->addWidget(m_avatar);
-
-    auto *info = new QVBoxLayout;
-    info->setSpacing(4);
-    m_name = new QLabel(m_profile_row);
-    m_name->setWordWrap(true);
-    m_account = new QLabel(m_profile_row);
-    info->addStretch(1);
-    info->addWidget(m_name);
-    info->addWidget(m_account);
-    info->addStretch(1);
-    profile_layout->addLayout(info, 1);
+    auto *profile_layout = new QVBoxLayout(m_profile_row);
+    profile_layout->setContentsMargins(0, 0, 0, 0);
+    profile_layout->setSpacing(0);
+    m_profile = new BaseProfile(m_profile_row);
+    m_profile->setPermissions(false, false, false);
+    profile_layout->addWidget(m_profile);
     content_layout->addWidget(m_profile_row);
 
-    // 第二栏：备注，放在独立白色卡片里，布局参考群详情设置行
+    // 第二栏：好友个性签名
+    m_signature_card = new QWidget(m_content);
+    m_signature_card->setObjectName(QStringLiteral("friendSignatureCard"));
+    m_signature_card->setAttribute(Qt::WA_StyledBackground, true);
+    auto *signature_layout = new QVBoxLayout(m_signature_card);
+    signature_layout->setContentsMargins(14, 10, 14, 12);
+    signature_layout->setSpacing(4);
+    auto *signature_title = new QLabel(QStringLiteral("个性签名"), m_signature_card);
+    signature_title->setObjectName(QStringLiteral("friendSignatureTitle"));
+    m_signature_text = new QLabel(QStringLiteral("未设置"), m_signature_card);
+    m_signature_text->setObjectName(QStringLiteral("friendSignatureText"));
+    m_signature_text->setWordWrap(true);
+    signature_layout->addWidget(signature_title);
+    signature_layout->addWidget(m_signature_text);
+    content_layout->addWidget(m_signature_card);
+
+    // 第三栏：备注，放在独立白色卡片里，布局参考群详情设置行
     m_remark_card = new QWidget(m_content);
     m_remark_card->setObjectName(QStringLiteral("friendRemarkCard"));
     m_remark_card->setAttribute(Qt::WA_StyledBackground, true);
@@ -150,12 +151,18 @@ void FriendDetailWidget::applyTheme()
         m_profile_row->setStyleSheet(QStringLiteral(
             "QWidget#friendProfileRow { background:%1; border:1px solid %2; border-radius:10px; }")
             .arg(card, border));
-    if (m_name)
-        m_name->setStyleSheet(QStringLiteral("background:%1; color:%2; font-size:16px; font-weight:600;")
-                                  .arg(card, t.css(t.textPrimary())));
-    if (m_account)
-        m_account->setStyleSheet(QStringLiteral("background:%1; color:%2; font-size:11px;")
-                                     .arg(card, t.css(t.textSecondary())));
+    if (m_signature_card)
+        m_signature_card->setStyleSheet(QStringLiteral(
+            "QWidget#friendSignatureCard { background:%1; border:1px solid %2; border-radius:10px; }")
+            .arg(card, border));
+    if (auto *sig_title = m_signature_card
+                              ? m_signature_card->findChild<QLabel *>(QStringLiteral("friendSignatureTitle"))
+                              : nullptr)
+        sig_title->setStyleSheet(QStringLiteral("background:transparent; color:%1; font-size:12px;")
+                                     .arg(t.css(t.textSecondary())));
+    if (m_signature_text)
+        m_signature_text->setStyleSheet(QStringLiteral("background:transparent; color:%1; font-size:13px;")
+                                            .arg(t.css(t.textPrimary())));
     if (m_remark_row)
         m_remark_row->applyTheme();
     if (m_remark_card)
@@ -186,26 +193,30 @@ void FriendDetailWidget::setFriend(qint64 uid, const QString &account,
 {
     m_uid = uid;
     m_nickname = nickname.isEmpty() ? account : nickname;
+    m_signature_value.clear();
     m_remark_value.clear();
     m_muted_value = false;
     m_blocked_value = false;
 
-    m_avatar->setPixmap(Avatar::pixmap(avatar, 64, m_nickname));
-    m_name->setText(m_nickname);
-    m_account->setText(account.isEmpty() ? QStringLiteral("账号未知")
+    m_profile->setInfo(avatar, m_nickname,
+                       account.isEmpty() ? QStringLiteral("账号未知")
                                          : QStringLiteral("账号：%1").arg(account));
+    m_signature_text->setText(QStringLiteral("未设置"));
     m_remark_row->setValue(QStringLiteral("未设置"));
     m_status->clear();
     m_status->hide();
     m_delete->setEnabled(uid > 0);
 }
 
-void FriendDetailWidget::setProfileDetails(const QString &, const QString &remark,
+void FriendDetailWidget::setProfileDetails(const QString &signature, const QString &remark,
                                            bool muted, bool blocked)
 {
+    m_signature_value = signature.trimmed();
     m_remark_value = remark.trimmed();
     m_muted_value = muted;
     m_blocked_value = blocked;
+    m_signature_text->setText(m_signature_value.isEmpty() ? QStringLiteral("未设置")
+                                                           : m_signature_value);
     m_remark_row->setValue(m_remark_value.isEmpty() ? QStringLiteral("未设置") : m_remark_value);
 }
 

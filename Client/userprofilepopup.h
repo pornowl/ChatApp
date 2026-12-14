@@ -9,7 +9,7 @@ class QLineEdit;
 class QTextEdit;
 class QScrollArea;
 class QFrame;
-class UserBaseInfoWidget;
+class BaseProfile;
 class EditIcon;
 
 // 无边框资料卡：布局移植自 practice/Widget，增加个性签名。
@@ -39,7 +39,7 @@ private:
     void applyTheme();
     void commitSignature();
 
-    UserBaseInfoWidget *m_base = nullptr;
+    BaseProfile *m_base = nullptr;
     QFrame *m_card = nullptr;
     QScrollArea *m_scroll = nullptr;
     QWidget *m_content = nullptr;

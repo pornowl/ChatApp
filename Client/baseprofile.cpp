@@ -1,24 +1,21 @@
-#include "userbaseinfowidget.h"
+#include "baseprofile.h"
 #include "theme.h"
 
 #include <QApplication>
 #include <QKeyEvent>
 
-UserBaseInfoWidget::UserBaseInfoWidget(QWidget *parent)
+BaseProfile::BaseProfile(QWidget *parent)
     : QWidget{parent}
 {
-    // 头像区域（圆形、相机图标都由 AvatarButton 自己绘制）
     m_avatar = new AvatarButton(this);
     m_avatar->setFixedSize(64, 64);
 
-    // 昵称-账号垂直布局（每行都是 文字 + 编辑图标）
     QVBoxLayout *info_layout = new QVBoxLayout();
-    info_layout->addLayout(createRow(m_nickname, "张三", 16, "#222222"));
-    info_layout->addLayout(createRow(m_account, "MaryJane", 12, "#888888"));
+    info_layout->addLayout(createRow(m_nickname, QStringLiteral("昵称"), 16, "#222222"));
+    info_layout->addLayout(createRow(m_account, QStringLiteral("账号"), 12, "#888888"));
     info_layout->setSpacing(2);
     info_layout->setContentsMargins(0, 0, 0, 0);
 
-    // 头像-用户信息水平布局
     QHBoxLayout *main_layout = new QHBoxLayout(this);
     main_layout->addWidget(m_avatar);
     main_layout->addLayout(info_layout);
@@ -27,7 +24,6 @@ UserBaseInfoWidget::UserBaseInfoWidget(QWidget *parent)
     main_layout->setSpacing(15);
     main_layout->setContentsMargins(15, 15, 15, 15);
 
-    // 监听整个应用的鼠标点击：点当前输入框以外的任何地方都结束编辑
     qApp->installEventFilter(this);
     applyTheme();
     connect(&AppTheme::instance(), &AppTheme::modeChanged, this, [this](AppTheme::Mode)
@@ -36,12 +32,12 @@ UserBaseInfoWidget::UserBaseInfoWidget(QWidget *parent)
     });
 }
 
-UserBaseInfoWidget::~UserBaseInfoWidget()
+BaseProfile::~BaseProfile()
 {
     qApp->removeEventFilter(this);
 }
 
-void UserBaseInfoWidget::applyTheme()
+void BaseProfile::applyTheme()
 {
     const AppTheme &t = AppTheme::instance();
     const QString primary = t.css(t.textPrimary());
@@ -60,8 +56,8 @@ void UserBaseInfoWidget::applyTheme()
     }
 }
 
-void UserBaseInfoWidget::setInfo(const QString &avatar, const QString &nickname,
-                                 const QString &account)
+void BaseProfile::setInfo(const QString &avatar, const QString &nickname,
+                          const QString &account)
 {
     for (EditableRow *row : { &m_nickname, &m_account })
         finishEditing(*row);
@@ -71,49 +67,69 @@ void UserBaseInfoWidget::setInfo(const QString &avatar, const QString &nickname,
                               nickname.isEmpty() ? QStringLiteral("?") : nickname);
 }
 
-void UserBaseInfoWidget::setEditable(bool editable)
+void BaseProfile::setEditable(bool editable)
 {
-    if (!editable)
-    {
-        for (EditableRow *row : { &m_nickname, &m_account })
-            finishEditing(*row);
-    }
-    m_editable = editable;
-    m_nickname.icon->setVisible(editable);
-    m_account.icon->setVisible(editable);
-    m_avatar->setEditable(editable);
+    setPermissions(editable, editable, editable);
 }
 
-void UserBaseInfoWidget::commitEditing()
+void BaseProfile::setPermissions(bool avatarEditable, bool nicknameEditable,
+                                 bool accountEditable)
+{
+    if (!nicknameEditable && m_nickname.edit->isVisible())
+        finishEditing(m_nickname);
+    if (!accountEditable && m_account.edit->isVisible())
+        finishEditing(m_account);
+
+    m_avatarEditable = avatarEditable;
+    m_nicknameEditable = nicknameEditable;
+    m_accountEditable = accountEditable;
+
+    m_nickname.icon->setVisible(nicknameEditable);
+    m_account.icon->setVisible(accountEditable);
+    m_avatar->setEditable(avatarEditable);
+}
+
+bool BaseProfile::isEditable() const
+{
+    return m_avatarEditable || m_nicknameEditable || m_accountEditable;
+}
+
+void BaseProfile::commitEditing()
 {
     for (EditableRow *row : { &m_nickname, &m_account })
         finishEditing(*row);
 }
 
-QString UserBaseInfoWidget::nickname() const
+QString BaseProfile::nickname() const
 {
     if (m_nickname.edit->isVisible())
         return m_nickname.edit->text().trimmed();
     return m_nickname.label->text().trimmed();
 }
 
-QString UserBaseInfoWidget::account() const
+QString BaseProfile::account() const
 {
     if (m_account.edit->isVisible())
         return m_account.edit->text().trimmed();
     return m_account.label->text().trimmed();
 }
 
-// 创建一行：标签 + 编辑图标 + 输入框（输入框平时隐藏）
-QHBoxLayout *UserBaseInfoWidget::createRow(EditableRow &row, const QString &text,
-                                           int pixelSize, const QString &color)
+bool BaseProfile::rowEditable(const EditableRow &row) const
 {
-    // 这一行用多大的字
+    if (&row == &m_nickname)
+        return m_nicknameEditable;
+    return m_accountEditable;
+}
+
+QHBoxLayout *BaseProfile::createRow(EditableRow &row, const QString &text,
+                                    int pixelSize, const QString &color)
+{
     QFont font = this->font();
     font.setPixelSize(pixelSize);
 
     row.label = new QLabel(text, this);
     row.label->setFont(font);
+    row.label->setWordWrap(pixelSize >= 16);
     row.label->setStyleSheet(QString("color: %1;").arg(color));
 
     row.edit = new QLineEdit(text, this);
@@ -123,18 +139,16 @@ QHBoxLayout *UserBaseInfoWidget::createRow(EditableRow &row, const QString &text
                                     "padding: 0px; }").arg(color));
     row.edit->setMinimumWidth(80);
     row.edit->hide();
-    row.edit->installEventFilter(this);   // 捕获失去焦点、Esc
+    row.edit->installEventFilter(this);
 
     row.icon = new EditIcon(this);
-    row.icon->setLabelFont(font);         // 图标尺寸跟着这一行的字号走
-
-    // 点编辑图标开始改这一行
-    connect(row.icon, &QPushButton::clicked, this, [this, &row]() {
+    row.icon->setLabelFont(font);
+    connect(row.icon, &QPushButton::clicked, this, [this, &row]()
+    {
         startEditing(row);
     });
-
-    // 回车：结束编辑（非空保存，空则放弃）
-    connect(row.edit, &QLineEdit::returnPressed, this, [this, &row]() {
+    connect(row.edit, &QLineEdit::returnPressed, this, [this, &row]()
+    {
         finishEditing(row);
     });
 
@@ -148,13 +162,13 @@ QHBoxLayout *UserBaseInfoWidget::createRow(EditableRow &row, const QString &text
     return layout;
 }
 
-void UserBaseInfoWidget::startEditing(EditableRow &row)
+void BaseProfile::startEditing(EditableRow &row)
 {
-    if (!m_editable || row.edit->isVisible())
+    if (!rowEditable(row) || row.edit->isVisible())
         return;
 
-    // 另一行还在编辑就按"失焦"处理：非空保存，空则放弃
-    for (EditableRow *other : { &m_nickname, &m_account }) {
+    for (EditableRow *other : { &m_nickname, &m_account })
+    {
         if (other != &row && other->edit->isVisible())
             finishEditing(*other);
     }
@@ -164,78 +178,74 @@ void UserBaseInfoWidget::startEditing(EditableRow &row)
     row.icon->hide();
     row.edit->show();
     row.edit->setFocus();
-    // 光标放到最后一个字符后面，不要全选（setCursorPosition 会同时取消选中）
     row.edit->setCursorPosition(row.edit->text().length());
 }
 
-void UserBaseInfoWidget::finishEditing(EditableRow &row)
+void BaseProfile::finishEditing(EditableRow &row)
 {
     if (m_endingEdit || !row.edit->isVisible())
         return;
 
     m_endingEdit = true;
-
     const QString text = row.edit->text().trimmed();
-
-    if (!text.isEmpty() && text != row.label->text()) {
+    if (!text.isEmpty() && text != row.label->text())
+    {
         row.label->setText(text);
-
         if (&row == &m_nickname)
             emit nicknameChanged(text);
         else
             emit accountChanged(text);
     }
 
-    // 隐藏输入框会让它失去焦点并再次进入这里，m_endingEdit 防止重入
     row.edit->hide();
     row.label->show();
-    row.icon->setVisible(m_editable);
-
+    row.icon->setVisible(rowEditable(row));
     m_endingEdit = false;
 }
 
-bool UserBaseInfoWidget::eventFilter(QObject *watched, QEvent *event)
+bool BaseProfile::eventFilter(QObject *watched, QEvent *event)
 {
-    if (!m_editable)
+    if (!m_nicknameEditable && !m_accountEditable)
         return QWidget::eventFilter(watched, event);
 
-    // 点击当前输入框以外的任何地方：结束编辑（非空保存，空则放弃）。
-    // 输入框通常先失去焦点触发 FocusOut，但点到不可获得焦点的控件（如 QLabel、空白区域）
-    // 时焦点不会变，所以这里再按鼠标点击判断一次。
-    if (event->type() == QEvent::MouseButtonPress) {
-        if (QWidget *clicked = qobject_cast<QWidget *>(watched)) {
-            for (EditableRow *row : { &m_nickname, &m_account }) {
+    if (event->type() == QEvent::MouseButtonPress)
+    {
+        if (QWidget *clicked = qobject_cast<QWidget *>(watched))
+        {
+            for (EditableRow *row : { &m_nickname, &m_account })
+            {
                 if (!row->edit->isVisible())
                     continue;
                 if (clicked == row->edit || row->edit->isAncestorOf(clicked))
-                    continue;                      // 点的是当前输入框，不结束
+                    continue;
                 finishEditing(*row);
             }
         }
     }
 
-    for (EditableRow *row : { &m_nickname, &m_account }) {
+    for (EditableRow *row : { &m_nickname, &m_account })
+    {
         if (watched != row->edit)
             continue;
 
-        // 输入框失去焦点：非空保存，空则放弃
-        if (event->type() == QEvent::FocusOut) {
+        if (event->type() == QEvent::FocusOut)
             finishEditing(*row);
-        }
 
-        // Esc：结束编辑（非空保存，空则放弃），而不是直接关闭整个弹窗
-        if (event->type() == QEvent::KeyPress) {
+        if (event->type() == QEvent::KeyPress)
+        {
             auto *key = static_cast<QKeyEvent *>(event);
-            if (key->key() == Qt::Key_Escape) {
+            if (key->key() == Qt::Key_Escape)
+            {
                 finishEditing(*row);
                 return true;
             }
         }
 
-        // 编辑时按 Esc 是结束这一行的编辑，不要让窗口的 Esc 快捷键把弹窗关掉
-        if (event->type() == QEvent::ShortcutOverride) {
+        if (event->type() == QEvent::ShortcutOverride)
+        {
             auto *key = static_cast<QKeyEvent *>(event);
-            if (key->key() == Qt::Key_Escape) {
+            if (key->key() == Qt::Key_Escape)
+            {
                 event->accept();
                 return true;
             }

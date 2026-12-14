@@ -12,6 +12,10 @@
 #include <QMenu>
 #include <QToolTip>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QFile>
+#include <QDir>
+#include <QSaveFile>
 #include <QGridLayout>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -51,6 +55,7 @@
 #include "creategroupdialog.h"
 #include "invitefriendsdialog.h"
 #include "confirmdialog.h"
+#include "memberprofiledialog.h"
 #include "detailwindow.h"
 #include "icons/plusbutton.h"
 
@@ -67,6 +72,9 @@
 #include <QTextEdit>
 #include <QMouseEvent>
 #include <QFile>
+
+// 图片边长超过该限制时不再实时渲染，改为文件消息发送。
+constexpr int kMaxInlineImageEdge = 1280;
 
 static QString stateText(int state)
 {
@@ -280,6 +288,34 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
     connect(m_group_detail, &GroupDetailWidget::backRequested, this, &MainWindow::closeGroupDetail);
     connect(m_group_detail, &GroupDetailWidget::groupNameSubmitted,
             this, &MainWindow::onGroupNameSubmitted);
+    connect(m_group_detail, &GroupDetailWidget::groupTitleSubmitted, this,
+            [this](const QString &name)
+    {
+        if (m_detail_group_id <= 0)
+            return;
+        Protocol::GroupRenameRequest req;
+        req.group_id = m_detail_group_id;
+        req.name = name.trimmed();
+        req.avatar = m_group_avatars.value(m_detail_group_id);
+        if (req.name.isEmpty())
+            return;
+        m_group_detail->showStatus(QStringLiteral("正在保存..."));
+        m_sc->sendMessage(Protocol::MessageType::Group_rename, req.toJson());
+    });
+    connect(m_group_detail, &GroupDetailWidget::groupAvatarSubmitted, this,
+            [this](const QString &avatar)
+    {
+        if (m_detail_group_id <= 0 || avatar.isEmpty())
+            return;
+        Protocol::GroupRenameRequest req;
+        req.group_id = m_detail_group_id;
+        req.name = m_group_names.value(m_detail_group_id);
+        req.avatar = avatar;
+        if (req.name.isEmpty())
+            return;
+        m_group_detail->showStatus(QStringLiteral("正在保存..."));
+        m_sc->sendMessage(Protocol::MessageType::Group_rename, req.toJson());
+    });
     connect(m_group_detail, &GroupDetailWidget::myNicknameSubmitted,
             this, &MainWindow::onMyNicknameSubmitted);
     connect(m_group_detail, &GroupDetailWidget::inviteRequested,
@@ -323,7 +359,6 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
     ui->btnAvatar->setText(QString());
     ui->btnAvatar->setIcon(Avatar::icon(m_my_info.avatar, 48, m_my_info.nickname));
     ui->btnAvatar->setIconSize(QSize(48, 48));
-    ui->btnAvatar->setToolTip(QStringLiteral("%1\n%2").arg(m_my_info.nickname, m_my_info.signature));
     ui->labelPlaceHolder->setStyleSheet(QStringLiteral("color:#9aa0a6; font-size:13px;"));
     ui->stackChat->setCurrentIndex(0);
     m_avatar_by_user.insert(m_my_info.uid, m_my_info.avatar);
@@ -611,7 +646,9 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         {
             const QJsonObject meta = QJsonDocument::fromJson(push->text.toUtf8()).object();
             const QString fname = meta.value(QStringLiteral("name")).toString();
-            if (fname.endsWith(QStringLiteral(".jpg")) || fname.endsWith(QStringLiteral(".png")))
+            const bool as_file = meta.value(QStringLiteral("as_file")).toBool();
+            if (!as_file
+                && (fname.endsWith(QStringLiteral(".jpg")) || fname.endsWith(QStringLiteral(".png"))))
             {
                 const QString fid = meta.value(QStringLiteral("id")).toString();
                 if (bubble && !fid.isEmpty())
@@ -723,7 +760,6 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         m_my_info.avatar = res->avatar;
         m_avatar_by_user[m_my_info.uid] = m_my_info.avatar;
         ui->btnAvatar->setIcon(Avatar::icon(m_my_info.avatar, 48, m_my_info.nickname));
-        ui->btnAvatar->setToolTip(QStringLiteral("%1\n%2").arg(m_my_info.nickname, m_my_info.signature));
         if (m_store.isOpen())
             m_store.saveAccountInfo(m_my_info.uid, m_my_info.account, m_my_info.nickname,
                                     m_my_info.avatar, m_my_info.signature);
@@ -1058,6 +1094,25 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         refreshGroupBubbles(res->group_id);
         break;
     }
+    case Protocol::MessageType::Group_remove_member_result:
+    {
+        auto res = Protocol::GroupRemoveMemberResult::fromJson(msg.data);
+        if (!res)
+            break;
+        if (res->group_id == m_detail_group_id)
+        {
+            if (res->ok)
+            {
+                m_group_detail->showStatus(QStringLiteral("已移出群聊"));
+                requestGroupDetail(res->group_id);
+            }
+            else
+            {
+                m_group_detail->showStatus(res->err, true);
+            }
+        }
+        break;
+    }
     case Protocol::MessageType::Group_leave_result:
     {
         auto res = Protocol::GroupLeaveResult::fromJson(msg.data);
@@ -1126,15 +1181,18 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         {
             if (res->group_id == m_detail_group_id)
             {
-                if (m_group_detail->isEditingGroupName())
-                    m_group_detail->setGroupNameError(res->err);
-                else
-                    m_group_detail->showStatus(res->err, true);
+                m_group_detail->setGroupInfo(m_group_names.value(res->group_id),
+                                             m_group_owners.value(res->group_id),
+                                             m_group_member_counts.value(res->group_id),
+                                             m_group_avatars.value(res->group_id));
+                m_group_detail->showStatus(res->err, true);
             }
             break;
         }
 
         m_group_names[res->group_id] = res->name;
+        if (!res->avatar.isEmpty())
+            m_group_avatars[res->group_id] = res->avatar;
         updateContactName(ContactType::Group, res->group_id, groupDisplayName(res->group_id));
         updateGroupListText(res->group_id);
 
@@ -1143,8 +1201,7 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
             m_group_detail->setGroupInfo(res->name, m_group_owners.value(res->group_id),
                                          m_group_member_counts.value(res->group_id),
                                          m_group_avatars.value(res->group_id));
-            m_group_detail->endGroupNameEdit();
-            m_group_detail->showStatus(QStringLiteral("群名称已修改"));
+            m_group_detail->showStatus(QStringLiteral("群资料已更新"));
         }
         break;
     }
@@ -1248,12 +1305,15 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         meta[QStringLiteral("id")] = m_upload_id;
         meta[QStringLiteral("name")] = m_upload_name;
         meta[QStringLiteral("size")] = static_cast<double>(m_upload_bytes.size());
+        if (m_upload_as_file)
+            meta[QStringLiteral("as_file")] = true;
 
-        const bool is_image = m_upload_name.endsWith(QStringLiteral(".jpg"), Qt::CaseInsensitive)
-                              || m_upload_name.endsWith(QStringLiteral(".jpeg"), Qt::CaseInsensitive)
-                              || m_upload_name.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive)
-                              || m_upload_name.endsWith(QStringLiteral(".gif"), Qt::CaseInsensitive)
-                              || m_upload_name.endsWith(QStringLiteral(".webp"), Qt::CaseInsensitive);
+        const bool is_image = !m_upload_as_file
+                              && (m_upload_name.endsWith(QStringLiteral(".jpg"), Qt::CaseInsensitive)
+                                  || m_upload_name.endsWith(QStringLiteral(".jpeg"), Qt::CaseInsensitive)
+                                  || m_upload_name.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive)
+                                  || m_upload_name.endsWith(QStringLiteral(".gif"), Qt::CaseInsensitive)
+                                  || m_upload_name.endsWith(QStringLiteral(".webp"), Qt::CaseInsensitive));
 
         TextBubble *bubble = sendMessageBody(
             QString::fromUtf8(QJsonDocument(meta).toJson(QJsonDocument::Compact)), 2);
@@ -1265,6 +1325,7 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
             m_image_bubbles[m_upload_id] = bubble;
         }
         m_upload_bytes.clear();
+        m_upload_as_file = false;
         break;
     }
     case Protocol::MessageType::File_download_chunk:
@@ -1287,19 +1348,24 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         }
 
         const QString suggested = m_download_names.value(chunk->file_id, QStringLiteral("download.bin"));
+        const QString path = LocalStore::downloadFilePath(chunk->file_id, suggested);
+        QDir().mkpath(QFileInfo(path).absolutePath());
 
-        const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("保存文件"), suggested);
-        if (path.isEmpty())
-            break;
-
-        QFile f(path);
-        if (!f.open(QIODevice::WriteOnly))
+        // 下载文件统一保存到数据目录下的 Download 文件夹，不再弹出保存位置选择。
+        QSaveFile f(path);
+        if (!f.open(QIODevice::WriteOnly)
+            || f.write(all) != all.size()
+            || !f.commit())
         {
-            QMessageBox::warning(this, QStringLiteral("保存失败"), QStringLiteral("写不了这个路径"));
+            QMessageBox::warning(this, QStringLiteral("保存失败"),
+                                 QStringLiteral("无法写入下载文件：%1\n%2").arg(path, f.errorString()));
             break;
         }
-        f.write(all);
-        f.close();
+
+        if (m_store.isOpen())
+            m_store.markFileDownloaded(chunk->file_id, path);
+        if (TextBubble *b = m_file_bubbles.value(chunk->file_id, nullptr))
+            b->setFileDownloaded();
         break;
     }
 
@@ -1396,16 +1462,42 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
 }
 
 // ---------------------------------------------------------------- 消息气泡
+int MainWindow::currentBubbleMaxWidth() const
+{
+    // 行布局左右边距 16、头像 36、头像与气泡间距 8、气泡与弹簧间距 8，
+    // 再留一点安全余量，保证气泡不会压到头像区域。
+    return qMax(120, ui->scrollMsgs->viewport()->width() - 72);
+}
+
+void MainWindow::updateBubbleWidths()
+{
+    if (m_updating_bubble_widths)
+        return;
+    m_updating_bubble_widths = true;
+
+    const int maxw = currentBubbleMaxWidth();
+    for (int i = 0; i < ui->verticalLayout_4->count(); ++i)
+    {
+        QLayoutItem *item = ui->verticalLayout_4->itemAt(i);
+        if (auto *bubble = item ? qobject_cast<TextBubble *>(item->widget()) : nullptr)
+            bubble->setMaxContentWidth(maxw);
+    }
+
+    m_updating_bubble_widths = false;
+}
+
 TextBubble *MainWindow::addBubble(const QString &from, const QString &text,
                                   bool is_self, const QDateTime &time, int state,
                                   const QString &avatar, int kind, qint64 sender_id)
 {
-    const int maxw = qMax(120, ui->scrollMsgs->viewport()->width() * 2 / 3);
+    const int maxw = currentBubbleMaxWidth();
 
     auto *bubble = new TextBubble;
     bubble->setMessage(from, text, time, is_self, maxw, kind);
     bubble->setAvatar(avatar, from);
     bubble->setSenderId(sender_id);
+    if (kind == 2 && !is_self && !bubble->fileId().isEmpty())
+        m_file_bubbles.insert(bubble->fileId(), bubble);
     connect(bubble, &TextBubble::fileClicked, this,
             [this](const QString &id, const QString &name) { startDownload(id, name); });
     if (state != StateNone)
@@ -1574,6 +1666,8 @@ void MainWindow::clearBubble()
 {
     m_bubble_by_request.clear();
     m_bubble_by_msg.clear();
+    m_image_bubbles.clear();
+    m_file_bubbles.clear();
 
     while (ui->verticalLayout_4->count() > 1)
     {
@@ -1787,7 +1881,6 @@ QListWidgetItem *MainWindow::ensureConversation(ContactType type, qint64 id, con
     item->setData(RoleType, static_cast<int>(type));
     item->setData(RoleName, display_title);
     item->setSizeHint(QSize(0, 64));
-    item->setToolTip(display_title);
 
     auto *widget = new ChatItem;
     widget->updateInfo(display_title, QStringLiteral("暂无消息"), QString());
@@ -1810,7 +1903,7 @@ void MainWindow::updateConversationPreview(const QString &key, const QString &te
     if (auto *widget = qobject_cast<ChatItem *>(ui->listChats->itemWidget(item)))
         widget->updateInfo(item->data(RoleName).toString(), text, time);
 
-    item->setToolTip(item->data(RoleName).toString() + QStringLiteral("\n") + text);
+    item->setToolTip(QString());
 }
 
 void MainWindow::setUnread(const QString &key, int count)
@@ -1957,7 +2050,8 @@ void MainWindow::openConversation(ContactType type, qint64 id, const QString &ti
                 const QJsonObject meta = QJsonDocument::fromJson(m.body.toUtf8()).object();
                 const QString fname = meta.value(QStringLiteral("name")).toString();
                 const QString fid = meta.value(QStringLiteral("id")).toString();
-                if (!fid.isEmpty()
+                const bool as_file = meta.value(QStringLiteral("as_file")).toBool();
+                if (!fid.isEmpty() && !as_file
                     && (fname.endsWith(QStringLiteral(".jpg")) || fname.endsWith(QStringLiteral(".png"))))
                 {
                     m_image_bubbles.insert(fid, bubble);
@@ -1967,6 +2061,38 @@ void MainWindow::openConversation(ContactType type, qint64 id, const QString &ti
                         Protocol::FileDownload dl;
                         dl.file_id = fid;
                         m_sc->sendMessage(Protocol::MessageType::File_download, dl.toJson());
+                    }
+                }
+            }
+
+            // 重新登录后校验历史文件消息：缓存标记为已下载但文件不在了，
+            // 就把状态清掉重新显示下载按钮；Download 目录下已有文件则直接恢复已下载状态。
+            if (bubble && m.kind == 2 && !m.is_self)
+            {
+                const QJsonObject meta = QJsonDocument::fromJson(m.body.toUtf8()).object();
+                const QString fname = meta.value(QStringLiteral("name")).toString();
+                const QString fid = m.file_id.isEmpty()
+                                        ? meta.value(QStringLiteral("id")).toString()
+                                        : m.file_id;
+                if (!fid.isEmpty())
+                {
+                    QString path = m.file_path;
+                    if (path.isEmpty() || !QFile::exists(path))
+                    {
+                        const QString candidate = LocalStore::downloadFilePath(fid, fname);
+                        if (QFile::exists(candidate))
+                            path = candidate;
+                    }
+
+                    if (!path.isEmpty() && QFile::exists(path))
+                    {
+                        bubble->setFileDownloaded();
+                        if (m_store.isOpen() && (!m.file_downloaded || m.file_path != path))
+                            m_store.markFileDownloaded(fid, path);
+                    }
+                    else if (m.file_downloaded && m_store.isOpen())
+                    {
+                        m_store.clearFileDownloaded(fid);
                     }
                 }
             }
@@ -2650,6 +2776,9 @@ QString MainWindow::previewText(const QString &body, int kind) const
     {
         const QJsonObject meta = QJsonDocument::fromJson(body.toUtf8()).object();
         const QString name = meta.value(QStringLiteral("name")).toString();
+        if (meta.value(QStringLiteral("as_file")).toBool())
+            return name.isEmpty() ? QStringLiteral("[文件]")
+                                  : QStringLiteral("[文件] %1").arg(name);
         if (name.endsWith(QStringLiteral(".jpg"), Qt::CaseInsensitive)
             || name.endsWith(QStringLiteral(".jpeg"), Qt::CaseInsensitive)
             || name.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive)
@@ -2682,7 +2811,36 @@ void MainWindow::on_btnImage_clicked()
         return;
     }
 
+    // 尺寸超过上限的图片按文件发送，不进入实时图片渲染流程。
+    if (img.width() > kMaxInlineImageEdge || img.height() > kMaxInlineImageEdge)
+    {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly))
+            return;
+        uploadFileBytes(QFileInfo(path).fileName(), f.readAll(), true);
+        return;
+    }
+
     sendImage(img);
+}
+
+void MainWindow::uploadFileBytes(const QString &name, const QByteArray &bytes, bool as_file)
+{
+    if (bytes.isEmpty() || bytes.size() > 50LL * 1024 * 1024)
+    {
+        QMessageBox::warning(this, QStringLiteral("发送文件"),
+                             QStringLiteral("文件为空或超过 50MB"));
+        return;
+    }
+
+    m_upload_bytes = bytes;
+    m_upload_name = name;
+    m_upload_as_file = as_file;
+
+    Protocol::FileUploadBegin req;
+    req.name = m_upload_name;
+    req.size = m_upload_bytes.size();
+    m_sc->sendMessage(Protocol::MessageType::File_upload_begin, req.toJson());
 }
 
 void MainWindow::sendImage(QImage img)
@@ -2690,8 +2848,23 @@ void MainWindow::sendImage(QImage img)
     if (img.isNull() || m_current_peer_id <= 0)
         return;
 
-    if (img.width() > 1280 || img.height() > 1280)
-        img = img.scaled(1280, 1280, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    // 超过尺寸上限：以文件形式发送，客户端不把它渲染成图片。
+    if (img.width() > kMaxInlineImageEdge || img.height() > kMaxInlineImageEdge)
+    {
+        QByteArray bytes;
+        QBuffer buffer(&bytes);
+        buffer.open(QIODevice::WriteOnly);
+        if (!img.save(&buffer, "PNG"))
+        {
+            QMessageBox::warning(this, QStringLiteral("发送图片"),
+                                 QStringLiteral("无法保存这张图片"));
+            return;
+        }
+        uploadFileBytes(QStringLiteral("图片_%1.png")
+                            .arg(QDateTime::currentDateTime().toString("HHmmss")),
+                        bytes, true);
+        return;
+    }
 
     QByteArray bytes;
     {
@@ -2714,13 +2887,9 @@ void MainWindow::sendImage(QImage img)
         return;
     }
 
-    m_upload_bytes = bytes;
-    m_upload_name = QStringLiteral("图片_%1.jpg").arg(QDateTime::currentDateTime().toString("HHmmss"));
-
-    Protocol::FileUploadBegin req;
-    req.name = m_upload_name;
-    req.size = bytes.size();
-    m_sc->sendMessage(Protocol::MessageType::File_upload_begin, req.toJson());
+    uploadFileBytes(QStringLiteral("图片_%1.jpg")
+                        .arg(QDateTime::currentDateTime().toString("HHmmss")),
+                    bytes, false);
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
@@ -2784,6 +2953,12 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
     }
 
     if ((watched == ui->scrollMsgs || watched == ui->scrollMsgs->viewport())
+        && event->type() == QEvent::Resize)
+    {
+        updateBubbleWidths();
+    }
+
+    if ((watched == ui->scrollMsgs || watched == ui->scrollMsgs->viewport())
         && (event->type() == QEvent::Wheel || event->type() == QEvent::Enter))
     {
         showChatScrollBar();
@@ -2806,24 +2981,9 @@ void MainWindow::on_btnFile_clicked()
 
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly))
-    {
         return;
-    }
-    m_upload_bytes = f.readAll();
-    f.close();
-    m_upload_name = QFileInfo(path).fileName();
 
-    if (m_upload_bytes.isEmpty() || m_upload_bytes.size() > 50LL * 1024 * 1024)
-    {
-        QMessageBox::warning(this, QStringLiteral("发送文件"),
-                             QStringLiteral("文件为空或超过 50MB"));
-        return;
-    }
-
-    Protocol::FileUploadBegin req;
-    req.name = m_upload_name;
-    req.size = m_upload_bytes.size();
-    m_sc->sendMessage(Protocol::MessageType::File_upload_begin, req.toJson());
+    uploadFileBytes(QFileInfo(path).fileName(), f.readAll(), false);
 }
 
 void MainWindow::startDownload(const QString &file_id, const QString &name)
@@ -2831,8 +2991,20 @@ void MainWindow::startDownload(const QString &file_id, const QString &name)
     if (file_id.isEmpty())
         return;
 
+    // Download 目录下已经有该文件时直接复用，不发重复下载请求。
+    const QString existing = LocalStore::downloadFilePath(file_id, name);
+    if (QFile::exists(existing))
+    {
+        if (m_store.isOpen())
+            m_store.markFileDownloaded(file_id, existing);
+        if (TextBubble *b = m_file_bubbles.value(file_id, nullptr))
+            b->setFileDownloaded();
+        return;
+    }
+
     m_download_names[file_id] = name;
     m_download_buffers[file_id].clear();
+    m_download_kinds[file_id] = QStringLiteral("file");
 
     Protocol::FileDownload req;
     req.file_id = file_id;
@@ -3333,63 +3505,30 @@ void MainWindow::showGroupMemberInfo(qint64 user_id)
     if (!m_group_members.contains(user_id))
         return;
 
-    const Protocol::GroupMemberInfo m = m_group_members.value(user_id);
-    const QString shown = m.group_nickname.isEmpty() ? m.nickname : m.group_nickname;
-    const AppTheme &theme = AppTheme::instance();
+    const Protocol::GroupMemberInfo member = m_group_members.value(user_id);
+    const qint64 group_id = m_detail_group_id;
+    const qint64 owner_id = m_group_owners.value(group_id);
+    const bool can_remove = owner_id == m_my_info.uid
+                            && user_id != m_my_info.uid
+                            && user_id != owner_id;
 
-    QDialog dlg(this);
-    dlg.setWindowTitle(QStringLiteral("成员资料"));
-    dlg.setMinimumWidth(300);
+    MemberProfileDialog dlg(member, can_remove, this);
+    if (dlg.exec() != QDialog::Accepted || !dlg.removeRequested())
+        return;
 
-    auto *layout = new QVBoxLayout(&dlg);
-    layout->setContentsMargins(20, 20, 20, 16);
-    layout->setSpacing(10);
+    const QString shown = member.group_nickname.isEmpty() ? member.nickname
+                                                          : member.group_nickname;
+    ConfirmDialog confirm(QStringLiteral("移出群聊"),
+                          QStringLiteral("确定将 %1 移出群聊吗？聊天记录不会删除。").arg(shown),
+                          QStringLiteral("移出"), this);
+    if (confirm.exec() != QDialog::Accepted)
+        return;
 
-    auto *avatar = new QLabel(&dlg);
-    avatar->setAlignment(Qt::AlignCenter);
-    avatar->setPixmap(Avatar::pixmap(m.avatar, 72, shown));
-    layout->addWidget(avatar);
-
-    auto *name = new QLabel(&dlg);
-    name->setText(shown.isEmpty() ? m.account : shown);
-    name->setAlignment(Qt::AlignCenter);
-    name->setStyleSheet(QStringLiteral("font-size:16px; font-weight:600; color:%1;")
-                            .arg(theme.css(theme.textPrimary())));
-    layout->addWidget(name);
-
-    auto add_line = [&layout, &dlg, &theme](const QString &key, const QString &value)
-    {
-        auto *row = new QHBoxLayout;
-
-        auto *k = new QLabel(key, &dlg);
-        k->setStyleSheet(QStringLiteral("color:%1; font-size:12px;")
-                             .arg(theme.css(theme.textSecondary())));
-        k->setFixedWidth(64);
-
-        auto *v = new QLabel(value, &dlg);
-        v->setStyleSheet(QStringLiteral("color:%1; font-size:13px;")
-                             .arg(theme.css(theme.textPrimary())));
-        v->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        v->setWordWrap(true);
-
-        row->addWidget(k);
-        row->addWidget(v, 1);
-        layout->addLayout(row);
-    };
-
-    add_line(QStringLiteral("账号"), m.account);
-    add_line(QStringLiteral("昵称"), m.nickname);
-    add_line(QStringLiteral("群昵称"), m.group_nickname);
-    add_line(QStringLiteral("签名"), m.signature);
-    add_line(QStringLiteral("状态"), m.online ? QStringLiteral("在线") : QStringLiteral("离线"));
-    add_line(QStringLiteral("身份"), m.is_owner ? QStringLiteral("群主") : QStringLiteral("成员"));
-
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dlg);
-    buttons->button(QDialogButtonBox::Close)->setText(QStringLiteral("关闭"));
-    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-    layout->addWidget(buttons);
-
-    dlg.exec();
+    Protocol::GroupRemoveMemberRequest req;
+    req.group_id = group_id;
+    req.to_id = user_id;
+    m_group_detail->showStatus(QStringLiteral("正在移出..."));
+    m_sc->sendMessage(Protocol::MessageType::Group_remove_member, req.toJson());
 }
 
 void MainWindow::onGroupNameSubmitted(const QString &name)
@@ -3564,6 +3703,7 @@ void MainWindow::showConnectionBanner(const QString &text, const QString &color)
 void MainWindow::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
+    updateBubbleWidths();
     if (m_connection_banner)
         m_connection_banner->setGeometry(0, 37, width(), 30);
     if (m_title_bar)

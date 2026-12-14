@@ -1,5 +1,5 @@
-#ifndef USERBASEINFOWIDGET_H
-#define USERBASEINFOWIDGET_H
+#ifndef BASEPROFILE_H
+#define BASEPROFILE_H
 
 #include <QWidget>
 #include <QPushButton>
@@ -11,18 +11,20 @@
 #include "avatarbutton.h"
 #include "icons/editicon.h"
 
-// 通用基础资料卡：头像 / 昵称 / 账号，可切换只读或编辑。
-// 个人资料弹窗使用编辑模式，好友/群资料卡可以复用只读模式。
-class UserBaseInfoWidget : public QWidget
+// 通用资料卡第一项：头像 + 主信息（昵称/群名）+ 次信息（账号/群号）。
+// 通过 setPermissions 控制头像、主信息、次信息分别是否可编辑；
+// 不可编辑的字段不显示编辑图标。
+class BaseProfile : public QWidget
 {
     Q_OBJECT
 public:
-    explicit UserBaseInfoWidget(QWidget *parent = nullptr);
-    ~UserBaseInfoWidget() override;
+    explicit BaseProfile(QWidget *parent = nullptr);
+    ~BaseProfile() override;
 
     void setInfo(const QString &avatar, const QString &nickname, const QString &account);
     void setEditable(bool editable);
-    bool isEditable() const { return m_editable; }
+    void setPermissions(bool avatarEditable, bool nicknameEditable, bool accountEditable);
+    bool isEditable() const;
     void commitEditing();
     QString nickname() const;
     QString account() const;
@@ -47,13 +49,16 @@ private:
                            int pixelSize, const QString &color);
     void startEditing(EditableRow &row);
     void finishEditing(EditableRow &row);
+    bool rowEditable(const EditableRow &row) const;
 
     AvatarButton *m_avatar = nullptr;
     EditableRow m_nickname;
     EditableRow m_account;
 
-    bool m_editable = true;
+    bool m_avatarEditable = true;
+    bool m_nicknameEditable = true;
+    bool m_accountEditable = true;
     bool m_endingEdit = false;
 };
 
-#endif // USERBASEINFOWIDGET_H
+#endif // BASEPROFILE_H

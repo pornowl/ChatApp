@@ -12,6 +12,9 @@ namespace Ui {
 class TextBubble;
 }
 
+class FileMessageWidget;
+class QTextEdit;
+
 class TextBubble : public QWidget
 {
     Q_OBJECT
@@ -26,6 +29,11 @@ public:
 
     // 自己发的消息显示状态：发送中 / 已发送 / 已送达 / 已读（显示在时间后面）
     void setStatus(const QString &status);
+    void setFileDownloaded();
+    QString fileId() const { return m_fileId; }
+
+    // 聊天区域宽度变化时，动态更新内容最大宽度，让长文本重新换行。
+    void setMaxContentWidth(int maxw);
 
     // 文件服务下载完的图片：直接把气泡从"文件"换成图片
     void setImageBytes(const QByteArray &raw);
@@ -57,9 +65,9 @@ private:
     Ui::TextBubble *ui;
     QLabel *m_avatar = nullptr;
     QLabel *m_name = nullptr;
-    QLabel *m_text = nullptr;
+    QTextEdit *m_text = nullptr;
     QLabel *m_image = nullptr;
-    QLabel *m_file = nullptr;
+    FileMessageWidget *m_file = nullptr;
     QString m_fileId;
     QString m_fileName;
     QLabel *m_time = nullptr;
@@ -71,6 +79,7 @@ private:
     QString m_timeText;   // "18:20"
     qint64  m_sender_id = 0;
     bool    m_is_self = false;
+    int     m_maxContentWidth = 0;
 };
 
 #endif // TEXTBUBBLE_H

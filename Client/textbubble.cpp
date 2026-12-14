@@ -1,6 +1,7 @@
 #include "textbubble.h"
 #include "ui_textbubble.h"
 #include "avatar.h"
+#include "filemessagewidget.h"
 #include "theme.h"
 
 #include <QImage>
@@ -13,17 +14,80 @@
 #include <QVBoxLayout>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QResizeEvent>
+#include <QTextDocument>
+#include <QTextEdit>
+#include <QTextOption>
+#include <QTimer>
+#include <QWheelEvent>
+#include <QtMath>
 
 namespace
 {
-QString humanSize(qint64 bytes)
+// 文本气泡正文：QTextEdit 支持在任意字符处换行，避免超长英文/URL
+// 把整个聊天内容区撑宽。高度由当前宽度下的文档高度决定。
+class BubbleTextEdit : public QTextEdit
 {
-    if (bytes < 1024)
-        return QStringLiteral("%1 B").arg(bytes);
-    if (bytes < 1024 * 1024)
-        return QStringLiteral("%1 KB").arg(QString::number(bytes / 1024.0, 'f', 1));
-    return QStringLiteral("%1 MB").arg(QString::number(bytes / 1024.0 / 1024.0, 'f', 1));
-}
+public:
+    explicit BubbleTextEdit(QWidget *parent = nullptr) : QTextEdit(parent)
+    {
+        setReadOnly(true);
+        setAcceptRichText(false);
+        setFrameShape(QFrame::NoFrame);
+        setLineWrapMode(QTextEdit::WidgetWidth);
+        setWordWrapMode(QTextOption::WrapAnywhere);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        document()->setDocumentMargin(8);
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+        setMinimumWidth(0);
+        setFocusPolicy(Qt::NoFocus);
+        viewport()->setStyleSheet(QStringLiteral("background:transparent;"));
+        connect(document(), &QTextDocument::contentsChanged, this, [this]() { updateHeight(); });
+    }
+
+    void updateHeight()
+    {
+        const int padding = contentsMargins().top() + contentsMargins().bottom();
+        const int h = qMax(20, qCeil(document()->size().height()) + padding);
+        if (height() != h)
+            setFixedHeight(h);
+    }
+
+    QSize sizeHint() const override
+    {
+        const int margins_x = contentsMargins().left() + contentsMargins().right();
+        const int margins_y = contentsMargins().top() + contentsMargins().bottom();
+        QTextDocument *probe = document()->clone();
+        probe->setTextWidth(-1);
+        int w = qMax(20, qCeil(probe->idealWidth())) + margins_x;
+        w = qMin(w, maximumWidth());
+        probe->setTextWidth(qMax(1, w - margins_x));
+        const int h = qMax(20, qCeil(probe->size().height()) + margins_y);
+        delete probe;
+        return QSize(w, h);
+    }
+
+    QSize minimumSizeHint() const override
+    {
+        return QSize(0, 20);
+    }
+
+    bool hasHeightForWidth() const override { return false; }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QTextEdit::resizeEvent(event);
+        updateHeight();
+    }
+
+    // 只读文本仍然允许鼠标拖动选择/复制，但滚轮交还给聊天滚动区。
+    void wheelEvent(QWheelEvent *event) override
+    {
+        event->ignore();
+    }
+};
 
 // 看大图的窗口：点一下或按 Esc 就关
 class ImageDialog : public QDialog
@@ -69,12 +133,8 @@ TextBubble::TextBubble(QWidget *parent)
     m_name->setObjectName(QStringLiteral("labelName"));
     m_name->setStyleSheet("color:#888; font-size:11px");
 
-    m_text = new QLabel(this);
+    m_text = new BubbleTextEdit(this);
     m_text->setObjectName(QStringLiteral("labelText"));
-    m_text->setWordWrap(true);  // 自动换行
-    m_text->setTextInteractionFlags(Qt::TextSelectableByMouse); // 能选中复制
-    m_text->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
-    m_text->setStyleSheet("background:#eef1f5; border-radius:8px; padding:8px 10px; color:#222;");
 
     // 图片消息用这个 label 显示（默认隐藏）
     m_image = new QLabel(this);
@@ -85,14 +145,13 @@ TextBubble::TextBubble(QWidget *parent)
     m_image->setToolTip(QStringLiteral("点击查看大图"));
     m_image->installEventFilter(this);
 
-    // 文件消息（kind=2）用这个 label
-    m_file = new QLabel(this);
-    m_file->setObjectName(QStringLiteral("labelFile"));
-    m_file->setStyleSheet("background:#eef1f5; border-radius:8px; padding:8px 12px; color:#222;");
-    m_file->setCursor(Qt::PointingHandCursor);
-    m_file->setToolTip(QStringLiteral("点击下载"));
+    // 文件消息（kind=2）：FileIcon + 文件名 / 大小 / 类型
+    m_file = new FileMessageWidget(false, this);
     m_file->setVisible(false);
-    m_file->installEventFilter(this);
+    connect(m_file, &FileMessageWidget::downloadRequested, this, [this]()
+    {
+        emit fileClicked(m_fileId, m_fileName);
+    });
 
     // 时间：之前在 setMessage() 里直接用了，但从来没 new 过，一调用就是空指针崩溃
     m_time = new QLabel(this);
@@ -132,13 +191,11 @@ void TextBubble::applyTheme()
     m_name->setStyleSheet(QStringLiteral("color:%1; font-size:11px;")
                               .arg(t.css(t.textSecondary())));
     m_text->setStyleSheet(QStringLiteral(
-        "background:%1; border-radius:8px; padding:8px 10px; color:%2;")
+        "QTextEdit#labelText { background:%1; border:none; border-radius:8px; color:%2; }")
         .arg(t.css(m_is_self ? t.bubbleSelf() : t.bubbleOther()),
              t.css(t.bubbleText())));
-    m_file->setStyleSheet(QStringLiteral(
-        "background:%1; border-radius:8px; padding:8px 12px; color:%2;")
-        .arg(t.css(m_is_self ? t.bubbleSelf() : t.bubbleOther()),
-             t.css(t.bubbleText())));
+    if (m_file)
+        m_file->applyTheme();
     m_image->setStyleSheet(QStringLiteral("border-radius:8px;"));
     m_time->setStyleSheet(QStringLiteral("color:%1; font-size:11px;")
                               .arg(t.css(t.mutedText())));
@@ -157,9 +214,9 @@ void TextBubble::setMessage(const QString &from, const QString &text,
         m_fileName = meta.value(QStringLiteral("name")).toString();
 
         const qint64 size = static_cast<qint64>(meta.value(QStringLiteral("size")).toDouble());
-        m_file->setText(QStringLiteral("📄  %1\n%2").arg(m_fileName, humanSize(size)));
+        m_file->setFile(m_fileId, m_fileName, size, is_self);
         m_file->setVisible(true);
-        m_file->setMaximumWidth(maxw);
+        setMaxContentWidth(maxw);
     }
     else if (kind == 1)
     {
@@ -167,8 +224,8 @@ void TextBubble::setMessage(const QString &from, const QString &text,
     }
     else
     {
-        m_text->setText(text);
-        m_text->setMaximumWidth(maxw);      // 关键：不设的话长文本会把滚动区撑宽
+        m_text->setPlainText(text);
+        setMaxContentWidth(maxw);      // 关键：不设的话长文本会把滚动区撑宽
     }
 
     m_name->setText(from);
@@ -210,7 +267,7 @@ void TextBubble::showImage(const QString &base64, int maxw)
     if (img.isNull())
     {
         m_image->setVisible(false);
-        m_text->setText(QStringLiteral("[图片]"));
+        m_text->setPlainText(QStringLiteral("[图片]"));
         m_text->setMaximumWidth(maxw);
         m_text->setVisible(true);
         return;
@@ -230,12 +287,6 @@ bool TextBubble::eventFilter(QObject *watched, QEvent *event)
     if (watched == m_image && event->type() == QEvent::MouseButtonRelease)
     {
         showFullImage();
-        return true;
-    }
-
-    if (watched == m_file && event->type() == QEvent::MouseButtonRelease)
-    {
-        emit fileClicked(m_fileId, m_fileName);
         return true;
     }
 
@@ -294,6 +345,37 @@ void TextBubble::setStatus(const QString &status)
 {
     m_status = status;
     refreshTimeLabel();
+}
+
+void TextBubble::setFileDownloaded()
+{
+    if (m_file)
+        m_file->setDownloaded();
+}
+
+void TextBubble::setMaxContentWidth(int maxw)
+{
+    if (maxw <= 0)
+        return;
+
+    m_maxContentWidth = maxw;
+    if (m_text)
+    {
+        m_text->setMinimumWidth(0);
+        m_text->setMaximumWidth(maxw);
+        m_text->updateGeometry();
+    }
+    if (m_file)
+    {
+        m_file->setMinimumWidth(0);
+        m_file->setMaximumWidth(maxw);
+        m_file->updateGeometry();
+    }
+    if (m_col)
+        m_col->invalidate();
+    if (m_row)
+        m_row->invalidate();
+    updateGeometry();
 }
 
 void TextBubble::setAvatar(const QString &name, const QString &fallback_text)

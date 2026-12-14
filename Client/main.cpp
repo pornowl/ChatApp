@@ -5,6 +5,7 @@
 #include "loginwindow.h"
 #include "mainwindow.h"
 #include "net/chatclient.h"
+#include "store/localstore.h"
 #include "theme.h"
 
 int main(int argc, char *argv[])
@@ -17,6 +18,9 @@ int main(int argc, char *argv[])
     // 数据目录：%APPDATA%\MyChat\ChatClient（装到 Program Files 里也能写本地消息库）
     QApplication::setOrganizationName("MyChat");
     QApplication::setApplicationName("ChatClient");
+
+    // 数据目录下固定创建一个 Download 文件夹，文件消息统一下载到这里。
+    LocalStore::downloadDirectory();
 
     AppTheme::instance().initialize(&app);
     app.setWindowIcon(QIcon(QStringLiteral(":/icon/chat_app.ico")));

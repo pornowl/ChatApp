@@ -13,6 +13,7 @@ class QStackedWidget;
 class QWidget;
 class QFrame;
 class QResizeEvent;
+class BaseProfile;
 
 class AddFriendDialog : public QDialog
 {
@@ -41,10 +42,7 @@ private:
     QWidget *m_result_page = nullptr;
     QLabel *m_fail_label = nullptr;
     QFrame *m_result_card = nullptr;
-    QLabel *m_avatar = nullptr;
-    QLabel *m_name = nullptr;
-    QLabel *m_account = nullptr;
-    QLabel *m_signature = nullptr;
+    BaseProfile *m_profile = nullptr;
     QLineEdit *m_message = nullptr;
     QPushButton *m_send = nullptr;
     QLabel *m_status = nullptr;

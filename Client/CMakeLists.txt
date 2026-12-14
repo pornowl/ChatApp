@@ -29,10 +29,11 @@ qt_add_executable(ChatClient
     selfinfo.h
     chatitem.h chatitem.cpp chatitem.ui
     textbubble.h textbubble.cpp textbubble.ui
+    filemessagewidget.h filemessagewidget.cpp
     groupdetail.h groupdetail.cpp
     frienddetail.h frienddetail.cpp
     userprofilepopup.h userprofilepopup.cpp
-    userbaseinfowidget.h userbaseinfowidget.cpp
+    baseprofile.h baseprofile.cpp
     avatarbutton.h avatarbutton.cpp
     avatarcropdialog.h avatarcropdialog.cpp
     windowtitlebar.h windowtitlebar.cpp
@@ -48,8 +49,11 @@ qt_add_executable(ChatClient
     creategroupdialog.h creategroupdialog.cpp
     invitefriendsdialog.h invitefriendsdialog.cpp
     confirmdialog.h confirmdialog.cpp
+    memberprofiledialog.h memberprofiledialog.cpp
     detailwindow.h detailwindow.cpp
     ../Common/passwordhash.h
+    icons/fileicon.h icons/fileicon.cpp
+    icons/downloadicon.h icons/downloadicon.cpp
 )
 
 target_link_libraries(ChatClient PRIVATE

@@ -142,6 +142,8 @@ enum class MessageType : quint32
     Group_invite_result,        // 服务端 -> 客户端：邀请结果
     Group_leave,                // 客户端 -> 服务端：退出群聊
     Group_leave_result,         // 服务端 -> 客户端：退群结果
+    Group_remove_member,        // 群主 -> 服务端：移出群成员
+    Group_remove_member_result, // 服务端 -> 客户端：移出成员结果
     File_upload_begin,      // 客户端 -> 服务端：开始传文件（名字 + 大小）
     File_upload_begin_result,
     File_upload_chunk,      // 客户端 -> 服务端：一个分片
@@ -214,6 +216,8 @@ inline constexpr MessageTypeEntry kMessageTypes[] = {
     {MessageType::Group_invite_result, "group_invite_result"},
     {MessageType::Group_leave, "group_leave"},
     {MessageType::Group_leave_result, "group_leave_result"},
+    {MessageType::Group_remove_member, "group_remove_member"},
+    {MessageType::Group_remove_member_result, "group_remove_member_result"},
     {MessageType::File_upload_begin, "file_upload_begin"},
     {MessageType::File_upload_begin_result, "file_upload_begin_result"},
     {MessageType::File_upload_chunk, "file_upload_chunk"},
@@ -1358,12 +1362,14 @@ struct GroupRenameRequest
 {
     qint64  group_id = 0;
     QString name;
+    QString avatar;
 
     QJsonObject toJson() const
     {
         QJsonObject obj;
         obj[Field::GROUP_ID] = static_cast<double>(group_id);
         obj[Field::GROUP_NAME] = name;
+        obj[Field::AVATAR] = avatar;
         return obj;
     }
 
@@ -1374,7 +1380,8 @@ struct GroupRenameRequest
         if (!obj.contains(Field::GROUP_NAME) || !obj[Field::GROUP_NAME].isString())
             return std::nullopt;
         return GroupRenameRequest{static_cast<qint64>(obj[Field::GROUP_ID].toDouble()),
-                                  obj[Field::GROUP_NAME].toString()};
+                                  obj[Field::GROUP_NAME].toString(),
+                                  obj[Field::AVATAR].toString()};
     }
 };
 
@@ -1385,6 +1392,7 @@ struct GroupRenameResult
     QString err;
     qint64  group_id = 0;
     QString name;
+    QString avatar;
 
     QJsonObject toJson() const
     {
@@ -1393,6 +1401,7 @@ struct GroupRenameResult
         obj[Field::ERR] = err;
         obj[Field::GROUP_ID] = static_cast<double>(group_id);
         obj[Field::GROUP_NAME] = name;
+        obj[Field::AVATAR] = avatar;
         return obj;
     }
 
@@ -1408,6 +1417,7 @@ struct GroupRenameResult
         r.err = obj[Field::ERR].toString();
         r.group_id = static_cast<qint64>(obj[Field::GROUP_ID].toDouble());
         r.name = obj[Field::GROUP_NAME].toString();
+        r.avatar = obj[Field::AVATAR].toString();
         return r;
     }
 };
@@ -1816,6 +1826,61 @@ struct FriendProfileResult
                 return std::nullopt;
             r.profile = *p;
         }
+        return r;
+    }
+};
+
+struct GroupRemoveMemberRequest
+{
+    qint64 group_id = 0;
+    qint64 to_id = 0;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::GROUP_ID] = static_cast<double>(group_id);
+        obj[Field::TO_ID] = static_cast<double>(to_id);
+        return obj;
+    }
+
+    static std::optional<GroupRemoveMemberRequest> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::GROUP_ID) || !obj[Field::GROUP_ID].isDouble())
+            return std::nullopt;
+        if (!obj.contains(Field::TO_ID) || !obj[Field::TO_ID].isDouble())
+            return std::nullopt;
+        return GroupRemoveMemberRequest{
+            static_cast<qint64>(obj[Field::GROUP_ID].toDouble()),
+            static_cast<qint64>(obj[Field::TO_ID].toDouble())};
+    }
+};
+
+struct GroupRemoveMemberResult
+{
+    bool    ok = false;
+    QString err;
+    qint64  group_id = 0;
+    qint64  to_id = 0;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::RES] = ok;
+        obj[Field::ERR] = err;
+        obj[Field::GROUP_ID] = static_cast<double>(group_id);
+        obj[Field::TO_ID] = static_cast<double>(to_id);
+        return obj;
+    }
+
+    static std::optional<GroupRemoveMemberResult> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::RES) || !obj[Field::RES].isBool())
+            return std::nullopt;
+        GroupRemoveMemberResult r;
+        r.ok = obj[Field::RES].toBool();
+        r.err = obj[Field::ERR].toString();
+        r.group_id = static_cast<qint64>(obj[Field::GROUP_ID].toDouble());
+        r.to_id = static_cast<qint64>(obj[Field::TO_ID].toDouble());
         return r;
     }
 };

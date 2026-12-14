@@ -22,7 +22,10 @@ struct LocalMessage
     QString sender_name;        // 群消息里显示"谁发的"
     qint64  sender_id = 0;      // 群消息发送者 user_id
     QString sender_avatar;      // 群消息发送者头像
-    int     kind = 0;           // 0=文本 1=图片（body 是 base64）
+    int     kind = 0;           // 0=文本 1=图片（body 是 base64） 2=文件
+    QString file_id;            // 文件消息对应的服务端文件 id
+    bool    file_downloaded = false;
+    QString file_path;          // 下载到 Download 目录后的完整路径
 };
 
 // 本地的一条会话（用于启动时重建 listChats）
@@ -58,6 +61,11 @@ public:
     void close();
     bool isOpen() const { return m_open; }
 
+    // 客户端数据目录下的 Download 文件夹；下载文件统一保存在这里。
+    // 文件名带 file_id 前缀，避免同名文件互相覆盖，也方便重新登录时校验。
+    static QString downloadDirectory();
+    static QString downloadFilePath(const QString &file_id, const QString &file_name);
+
     // 账号目录下的 account.json：个人资料快照
     bool saveAccountInfo(qint64 uid, const QString &account, const QString &nickname,
                          const QString &avatar, const QString &signature = QString());
@@ -75,6 +83,10 @@ public:
 
     // 服务端回执到了：补上 server_id，状态变"已发送"
     bool markSent(const QString &request_id, qint64 server_id, qint64 ts);
+
+    // 文件下载状态写入本地消息缓存
+    bool markFileDownloaded(const QString &file_id, const QString &file_path);
+    bool clearFileDownloaded(const QString &file_id);
 
     // 超时没回执：标成发送失败（-1）
     bool markFailed(const QString &request_id);

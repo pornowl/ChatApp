@@ -1,7 +1,9 @@
 #include "groupdetail.h"
+#include "baseprofile.h"
 #include "avatar.h"
 #include "theme.h"
 
+#include <QBuffer>
 #include <QFrame>
 #include <QFont>
 #include <QFontMetrics>
@@ -387,29 +389,29 @@ GroupDetailWidget::GroupDetailWidget(QWidget *parent)
     m_profile_card = new QWidget(content);
     m_profile_card->setObjectName(QStringLiteral("groupProfileRow"));
     m_profile_card->setAttribute(Qt::WA_StyledBackground, true);
-    m_profile_card->setFixedHeight(84);
-    auto *profile_layout = new QHBoxLayout(m_profile_card);
-    profile_layout->setContentsMargins(14, 14, 14, 14);
-    profile_layout->setSpacing(0);
-    m_avatar = new QLabel(m_profile_card);
-    m_avatar->setFixedSize(56, 56);
-    m_avatar->setAlignment(Qt::AlignCenter);
-    profile_layout->addWidget(m_avatar);
-    m_profile_text = new QWidget(m_profile_card);
-    m_profile_text->setObjectName(QStringLiteral("groupProfileText"));
-    m_profile_text->setAttribute(Qt::WA_StyledBackground, true);
-    auto *profile_info = new QVBoxLayout(m_profile_text);
-    profile_info->setContentsMargins(12, 0, 0, 0);
-    profile_info->setSpacing(4);
-    m_group_name_label = new QLabel(m_profile_text);
-    m_group_name_label->setWordWrap(true);
-    m_group_id_label = new QLabel(m_profile_text);
-    profile_info->addStretch(1);
-    profile_info->addWidget(m_group_name_label);
-    profile_info->addWidget(m_group_id_label);
-    profile_info->addStretch(1);
-    profile_layout->addWidget(m_profile_text, 1);
+    auto *profile_card_layout = new QVBoxLayout(m_profile_card);
+    profile_card_layout->setContentsMargins(0, 0, 0, 0);
+    profile_card_layout->setSpacing(0);
+    m_profile = new BaseProfile(m_profile_card);
+    m_profile->setPermissions(false, false, false);
+    profile_card_layout->addWidget(m_profile);
     content_layout->addWidget(m_profile_card);
+
+    connect(m_profile, &BaseProfile::nicknameChanged, this,
+            [this](const QString &name) { emit groupTitleSubmitted(name); });
+    connect(m_profile->avatarButton(), &AvatarButton::avatarChanged, this,
+            [this](const QPixmap &pixmap)
+    {
+        QByteArray bytes;
+        QBuffer buffer(&bytes);
+        buffer.open(QIODevice::WriteOnly);
+        const QPixmap scaled = pixmap.scaled(128, 128, Qt::KeepAspectRatio,
+                                             Qt::SmoothTransformation);
+        if (!scaled.save(&buffer, "PNG"))
+            return;
+        emit groupAvatarSubmitted(QStringLiteral("data:image/png;base64,") +
+                                  QString::fromLatin1(bytes.toBase64()));
+    });
 
     // 行内提示条：邀请结果、保存结果都显示在这里，不弹窗
     m_banner = new QLabel(content);
@@ -536,16 +538,8 @@ void GroupDetailWidget::applyTheme()
         m_profile_card->setStyleSheet(QStringLiteral(
             "QWidget#groupProfileRow { background:%1; border:1px solid %2; border-radius:10px; }")
             .arg(card, border));
-    if (m_profile_text)
-        m_profile_text->setStyleSheet(QStringLiteral("background:%1; border:none;").arg(card));
-    if (m_group_name_label)
-        m_group_name_label->setStyleSheet(QStringLiteral(
-            "background:%1; color:%2; font-size:16px; font-weight:600;")
-            .arg(card, t.css(t.textPrimary())));
-    if (m_group_id_label)
-        m_group_id_label->setStyleSheet(QStringLiteral(
-            "background:%1; color:%2; font-size:11px;")
-            .arg(card, t.css(t.textSecondary())));
+    if (m_profile)
+        m_profile->applyTheme();
     if (m_scroll)
     {
         m_scroll->setStyleSheet(QStringLiteral("QScrollArea { background:%1; }").arg(window));
@@ -604,12 +598,9 @@ void GroupDetailWidget::setGroup(qint64 group_id, qint64 my_id){
     m_count->setText(QStringLiteral("群成员"));
     m_name_row->setValue(QStringLiteral("未设置"));
     m_nick_row->setValue(QStringLiteral("未设置"));
-    if (m_group_name_label)
-        m_group_name_label->clear();
-    if (m_group_id_label)
-        m_group_id_label->setText(QStringLiteral("群号：%1").arg(m_group_id));
-    if (m_avatar)
-        m_avatar->setPixmap(Avatar::pixmap(QString(), 56, QStringLiteral("群")));
+    if (m_profile)
+        m_profile->setInfo(QString(), QString(), QStringLiteral("群号：%1").arg(m_group_id));
+    updateProfilePermissions();
 
     rebuildGrid();
     updateGridHeight();
@@ -621,15 +612,11 @@ void GroupDetailWidget::setGroupInfo(const QString &name, qint64 owner_id, int m
     m_group_name = name;
     m_owner_id = owner_id;
 
-    if (m_group_name_label)
+    if (m_profile)
     {
-        m_group_name_label->setText(name);
-        m_group_name_label->setToolTip(name);
+        m_profile->setInfo(avatar, name, QStringLiteral("群号：%1").arg(m_group_id));
+        updateProfilePermissions();
     }
-    if (m_group_id_label)
-        m_group_id_label->setText(QStringLiteral("群号：%1").arg(m_group_id));
-    if (m_avatar)
-        m_avatar->setPixmap(Avatar::pixmap(avatar, 56, name));
 
     if (member_count > 0)
         m_member_count = member_count;
@@ -637,6 +624,14 @@ void GroupDetailWidget::setGroupInfo(const QString &name, qint64 owner_id, int m
     m_count->setText(m_member_count > 0
                          ? QStringLiteral("群成员 (%1)").arg(m_member_count)
                          : QStringLiteral("群成员"));
+}
+
+void GroupDetailWidget::updateProfilePermissions()
+{
+    if (!m_profile)
+        return;
+    const bool is_owner = m_owner_id > 0 && m_owner_id == m_my_id;
+    m_profile->setPermissions(is_owner, is_owner, false);
 }
 
 void GroupDetailWidget::setMembers(const QList<Protocol::GroupMemberInfo> &members)

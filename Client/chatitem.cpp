@@ -68,8 +68,6 @@ void ChatItem::refreshLastMsg()
 
     if (ui->labelLastMsg->text() != shown)
         ui->labelLastMsg->setText(shown);
-
-    ui->labelLastMsg->setToolTip(m_last_msg);   // 悬停能看到全文
 }
 
 void ChatItem::resizeEvent(QResizeEvent *event)

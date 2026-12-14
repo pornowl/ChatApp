@@ -1,5 +1,5 @@
 #include "userprofilepopup.h"
-#include "userbaseinfowidget.h"
+#include "baseprofile.h"
 #include "avatarbutton.h"
 #include "icons/editicon.h"
 #include "theme.h"
@@ -57,7 +57,7 @@ UserProfilePopup::UserProfilePopup(QWidget *parent)
     content_layout->setContentsMargins(0, 0, 0, 0);
     content_layout->setSpacing(0);
 
-    m_base = new UserBaseInfoWidget(m_content);
+    m_base = new BaseProfile(m_content);
     m_base->setEditable(true);
     content_layout->addWidget(m_base);
 
@@ -112,11 +112,11 @@ UserProfilePopup::UserProfilePopup(QWidget *parent)
         container->setStyleSheet(QStringLiteral("background:transparent; border:none;"));
     }
 
-    connect(m_base, &UserBaseInfoWidget::nicknameChanged, this, [this](const QString &)
+    connect(m_base, &BaseProfile::nicknameChanged, this, [this](const QString &)
     {
         emitProfile();
     });
-    connect(m_base, &UserBaseInfoWidget::accountChanged, this, [this](const QString &)
+    connect(m_base, &BaseProfile::accountChanged, this, [this](const QString &)
     {
         emitProfile();
     });

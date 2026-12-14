@@ -4,12 +4,14 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QSqlError>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QDebug>
 
@@ -26,6 +28,34 @@ static QString dataDir()
 
     QDir().mkpath(dir);
     return dir;
+}
+
+static QString safePathPart(const QString &value)
+{
+    QString part = value;
+    part.replace(QRegularExpression(QStringLiteral("[\\\\/:*?\"<>|\\x00-\\x1f]")),
+                 QStringLiteral("_"));
+    part.remove(QStringLiteral(".."));
+    part = part.trimmed();
+    return part;
+}
+
+QString LocalStore::downloadDirectory()
+{
+    const QString dir = dataDir() + QStringLiteral("/Download");
+    QDir().mkpath(dir);
+    return dir;
+}
+
+QString LocalStore::downloadFilePath(const QString &file_id, const QString &file_name)
+{
+    QString name = safePathPart(QFileInfo(file_name).fileName());
+    if (name.isEmpty())
+        name = QStringLiteral("download.bin");
+
+    const QString id = safePathPart(file_id);
+    const QString prefix = id.isEmpty() ? QString() : id + QStringLiteral("_");
+    return downloadDirectory() + QStringLiteral("/") + prefix + name;
 }
 
 LocalStore::~LocalStore()
@@ -45,6 +75,7 @@ bool LocalStore::open(qint64 uid)
         close();
 
     QDir().mkpath(dataDir() + QStringLiteral("/accounts/%1").arg(uid));
+    downloadDirectory();
 
     // 连接名带上实例地址：同一个用户偶尔有两个窗口（比如测试里重建）时不会互相顶掉
     m_connectionName = QStringLiteral("localstore_%1_%2")
@@ -185,7 +216,10 @@ bool LocalStore::initSchema()
         "sender_name TEXT NOT NULL DEFAULT '',"
         "sender_id INTEGER NOT NULL DEFAULT 0,"
         "sender_avatar TEXT NOT NULL DEFAULT '',"
-        "kind      INTEGER NOT NULL DEFAULT 0);";
+        "kind      INTEGER NOT NULL DEFAULT 0,"
+        "file_id   TEXT NOT NULL DEFAULT '',"
+        "file_downloaded INTEGER NOT NULL DEFAULT 0,"
+        "file_path TEXT NOT NULL DEFAULT '');";
     if (!q.exec(msgSql))
     {
         qCritical() << "创建 messages 表失败:" << q.lastError().text();
@@ -197,6 +231,9 @@ bool LocalStore::initSchema()
         QSqlQuery info(db);
         bool has_sender_id = false;
         bool has_sender_avatar = false;
+        bool has_file_id = false;
+        bool has_file_downloaded = false;
+        bool has_file_path = false;
         if (info.exec(QStringLiteral("PRAGMA table_info(messages);")))
         {
             while (info.next())
@@ -206,6 +243,12 @@ bool LocalStore::initSchema()
                     has_sender_id = true;
                 if (col == QStringLiteral("sender_avatar"))
                     has_sender_avatar = true;
+                if (col == QStringLiteral("file_id"))
+                    has_file_id = true;
+                if (col == QStringLiteral("file_downloaded"))
+                    has_file_downloaded = true;
+                if (col == QStringLiteral("file_path"))
+                    has_file_path = true;
             }
         }
 
@@ -218,6 +261,43 @@ bool LocalStore::initSchema()
             && !q.exec(QStringLiteral("ALTER TABLE messages ADD COLUMN sender_avatar TEXT NOT NULL DEFAULT '';")))
         {
             qWarning() << "补充 sender_avatar 列失败:" << q.lastError().text();
+        }
+        if (!has_file_id
+            && !q.exec(QStringLiteral("ALTER TABLE messages ADD COLUMN file_id TEXT NOT NULL DEFAULT '';")))
+        {
+            qWarning() << "补充 file_id 列失败:" << q.lastError().text();
+        }
+        if (!has_file_downloaded
+            && !q.exec(QStringLiteral("ALTER TABLE messages ADD COLUMN file_downloaded INTEGER NOT NULL DEFAULT 0;")))
+        {
+            qWarning() << "补充 file_downloaded 列失败:" << q.lastError().text();
+        }
+        if (!has_file_path
+            && !q.exec(QStringLiteral("ALTER TABLE messages ADD COLUMN file_path TEXT NOT NULL DEFAULT '';")))
+        {
+            qWarning() << "补充 file_path 列失败:" << q.lastError().text();
+        }
+
+        // 旧文件消息的 file_id 在 body JSON 里，补齐后才能按文件 id 更新下载状态。
+        QSqlQuery legacy(db);
+        if (legacy.exec(QStringLiteral(
+                "SELECT local_id, body FROM messages WHERE kind = 2 AND file_id = '';")))
+        {
+            while (legacy.next())
+            {
+                const QJsonDocument doc = QJsonDocument::fromJson(legacy.value(1).toString().toUtf8());
+                if (!doc.isObject())
+                    continue;
+                const QString fid = doc.object().value(QStringLiteral("id")).toString();
+                if (fid.isEmpty())
+                    continue;
+                QSqlQuery upgrade(db);
+                upgrade.prepare(QStringLiteral(
+                    "UPDATE messages SET file_id = ? WHERE local_id = ?;"));
+                upgrade.addBindValue(fid);
+                upgrade.addBindValue(legacy.value(0).toLongLong());
+                upgrade.exec();
+            }
         }
     }
 
@@ -364,13 +444,20 @@ bool LocalStore::saveMessage(int peer_type, qint64 peer_id, bool is_self,
     const QString text  = body.isNull() ? QStringLiteral("") : body;
     const QString sname = sender_name.isNull() ? QStringLiteral("") : sender_name;
     const QString savatar = sender_avatar.isNull() ? QStringLiteral("") : sender_avatar;
+    QString file_id;
+    if (kind == 2)
+    {
+        const QJsonDocument doc = QJsonDocument::fromJson(text.toUtf8());
+        if (doc.isObject())
+            file_id = doc.object().value(QStringLiteral("id")).toString();
+    }
 
     QSqlQuery q(db);
     if (server_id > 0)
     {
         // 同一个 server_id 只入一次
-        q.prepare("INSERT OR IGNORE INTO messages(peer_type, peer_id, server_id, is_self, body, ts, state, sender_name, sender_id, sender_avatar, kind) "
-                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
+        q.prepare("INSERT OR IGNORE INTO messages(peer_type, peer_id, server_id, is_self, body, ts, state, sender_name, sender_id, sender_avatar, kind, file_id) "
+                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
         q.addBindValue(peer_type);
         q.addBindValue(peer_id);
         q.addBindValue(server_id);
@@ -382,11 +469,12 @@ bool LocalStore::saveMessage(int peer_type, qint64 peer_id, bool is_self,
         q.addBindValue(sender_id);
         q.addBindValue(savatar);
         q.addBindValue(kind);
+        q.addBindValue(file_id);
     }
     else
     {
-        q.prepare("INSERT INTO messages(peer_type, peer_id, server_id, is_self, body, ts, state, sender_name, sender_id, sender_avatar, kind) "
-                  "VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?);");
+        q.prepare("INSERT INTO messages(peer_type, peer_id, server_id, is_self, body, ts, state, sender_name, sender_id, sender_avatar, kind, file_id) "
+                  "VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
         q.addBindValue(peer_type);
         q.addBindValue(peer_id);
         q.addBindValue(is_self ? 1 : 0);
@@ -397,6 +485,7 @@ bool LocalStore::saveMessage(int peer_type, qint64 peer_id, bool is_self,
         q.addBindValue(sender_id);
         q.addBindValue(savatar);
         q.addBindValue(kind);
+        q.addBindValue(file_id);
     }
 
     if (!q.exec())
@@ -475,6 +564,49 @@ bool LocalStore::hasServerMessage(int peer_type, qint64 server_id) const
     return q.next();
 }
 
+bool LocalStore::markFileDownloaded(const QString &file_id, const QString &file_path)
+{
+    if (!m_open || file_id.isEmpty())
+        return false;
+
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    if (!db.isOpen())
+        return false;
+
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral(
+        "UPDATE messages SET file_downloaded = 1, file_path = ? WHERE file_id = ?;"));
+    q.addBindValue(file_path);
+    q.addBindValue(file_id);
+    if (!q.exec())
+    {
+        qDebug() << "保存文件下载状态失败:" << q.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+bool LocalStore::clearFileDownloaded(const QString &file_id)
+{
+    if (!m_open || file_id.isEmpty())
+        return false;
+
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    if (!db.isOpen())
+        return false;
+
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral(
+        "UPDATE messages SET file_downloaded = 0, file_path = '' WHERE file_id = ?;"));
+    q.addBindValue(file_id);
+    if (!q.exec())
+    {
+        qDebug() << "清除文件下载状态失败:" << q.lastError().text();
+        return false;
+    }
+    return true;
+}
+
 QList<LocalMessage> LocalStore::messages(int peer_type, qint64 peer_id, int limit) const
 {
     QList<LocalMessage> result;
@@ -483,7 +615,7 @@ QList<LocalMessage> LocalStore::messages(int peer_type, qint64 peer_id, int limi
 
     QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
     QSqlQuery q(db);
-    q.prepare("SELECT local_id, server_id, is_self, body, ts, request_id, state, sender_name, kind, sender_id, sender_avatar "
+    q.prepare("SELECT local_id, server_id, is_self, body, ts, request_id, state, sender_name, kind, sender_id, sender_avatar, file_id, file_downloaded, file_path "
               "FROM messages WHERE peer_type = ? AND peer_id = ? "
               "ORDER BY ts ASC, local_id ASC LIMIT ?;");
     q.addBindValue(peer_type);
@@ -510,6 +642,9 @@ QList<LocalMessage> LocalStore::messages(int peer_type, qint64 peer_id, int limi
         m.kind        = q.value(8).toInt();
         m.sender_id   = q.value(9).toLongLong();
         m.sender_avatar = q.value(10).toString();
+        m.file_id     = q.value(11).toString();
+        m.file_downloaded = q.value(12).toInt() != 0;
+        m.file_path   = q.value(13).toString();
         result.append(m);
     }
     return result;
@@ -528,10 +663,17 @@ bool LocalStore::saveOutgoing(int peer_type, qint64 peer_id, const QString &body
     db.transaction();
 
     const QString text = body.isNull() ? QStringLiteral("") : body;
+    QString file_id;
+    if (kind == 2)
+    {
+        const QJsonDocument doc = QJsonDocument::fromJson(text.toUtf8());
+        if (doc.isObject())
+            file_id = doc.object().value(QStringLiteral("id")).toString();
+    }
 
     QSqlQuery q(db);
-    q.prepare("INSERT INTO messages(peer_type, peer_id, server_id, is_self, body, ts, request_id, state, kind) "
-              "VALUES (?, ?, NULL, 1, ?, ?, ?, ?, ?);");
+    q.prepare("INSERT INTO messages(peer_type, peer_id, server_id, is_self, body, ts, request_id, state, kind, file_id) "
+              "VALUES (?, ?, NULL, 1, ?, ?, ?, ?, ?, ?);");
     q.addBindValue(peer_type);
     q.addBindValue(peer_id);
     q.addBindValue(text);
@@ -539,6 +681,7 @@ bool LocalStore::saveOutgoing(int peer_type, qint64 peer_id, const QString &body
     q.addBindValue(request_id);
     q.addBindValue(state);
     q.addBindValue(kind);
+    q.addBindValue(file_id);
     if (!q.exec())
     {
         qDebug() << "本地存发送消息失败:" << q.lastError().text();

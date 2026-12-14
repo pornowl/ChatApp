@@ -172,7 +172,10 @@ private:
     void showChatScrollBar();
     void hideChatScrollBar();
     QString previewText(const QString &body, int kind) const;
+    int currentBubbleMaxWidth() const;
+    void updateBubbleWidths();
     void sendImage(QImage img);
+    void uploadFileBytes(const QString &name, const QByteArray &bytes, bool as_file);
 
     // emoji panel
     void buildEmojiPanel();
@@ -296,11 +299,14 @@ private:
     QByteArray m_upload_bytes;
     QString    m_upload_name;
     QString    m_upload_id;
+    bool       m_upload_as_file = false;
     int        m_upload_seq = 0;
     QHash<QString, QByteArray>  m_download_buffers;
     QHash<QString, QString>     m_download_kinds;
     QHash<QString, QString>     m_download_names;
     QHash<QString, TextBubble *> m_image_bubbles;
+    QHash<QString, TextBubble *> m_file_bubbles;
+    bool m_updating_bubble_widths = false;
 };
 
 #endif // MAINWINDOW_H

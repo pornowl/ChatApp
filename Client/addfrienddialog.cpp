@@ -1,4 +1,5 @@
 #include "addfrienddialog.h"
+#include "baseprofile.h"
 #include "avatar.h"
 #include "net/chatclient.h"
 #include "theme.h"
@@ -72,25 +73,13 @@ AddFriendDialog::AddFriendDialog(ChatClient *client, QWidget *parent)
 
     m_result_card = new QFrame(m_result_page);
     m_result_card->setObjectName(QStringLiteral("addFriendResultCard"));
-    auto *card_layout = new QHBoxLayout(m_result_card);
-    card_layout->setContentsMargins(14, 12, 14, 12);
-    card_layout->setSpacing(14);
+    auto *card_layout = new QVBoxLayout(m_result_card);
+    card_layout->setContentsMargins(0, 0, 0, 0);
+    card_layout->setSpacing(0);
 
-    m_avatar = new QLabel(m_result_card);
-    m_avatar->setFixedSize(64, 64);
-    m_avatar->setAlignment(Qt::AlignCenter);
-    card_layout->addWidget(m_avatar);
-
-    auto *info = new QVBoxLayout;
-    info->setSpacing(3);
-    m_name = new QLabel(m_result_card);
-    m_account = new QLabel(m_result_card);
-    m_signature = new QLabel(m_result_card);
-    m_signature->setWordWrap(true);
-    info->addWidget(m_name);
-    info->addWidget(m_account);
-    info->addWidget(m_signature);
-    card_layout->addLayout(info, 1);
+    m_profile = new BaseProfile(m_result_card);
+    m_profile->setPermissions(false, false, false);
+    card_layout->addWidget(m_profile);
     result_layout->addWidget(m_result_card);
 
     m_message = new QLineEdit(m_result_page);
@@ -147,15 +136,6 @@ void AddFriendDialog::applyTheme()
         m_result_card->setStyleSheet(QStringLiteral(
             "QFrame#addFriendResultCard { background:%1; border:1px solid %2; border-radius:10px; }")
             .arg(t.css(t.cardBg()), t.css(t.borderColor())));
-    if (m_name)
-        m_name->setStyleSheet(QStringLiteral("font-size:16px; font-weight:600; color:%1;")
-                                  .arg(t.css(t.textPrimary())));
-    if (m_account)
-        m_account->setStyleSheet(QStringLiteral("font-size:12px; color:%1;")
-                                     .arg(t.css(t.textSecondary())));
-    if (m_signature)
-        m_signature->setStyleSheet(QStringLiteral("font-size:12px; color:%1;")
-                                       .arg(t.css(t.textSecondary())));
     if (m_send)
         m_send->setStyleSheet(QStringLiteral(
             "QPushButton { border:none; border-radius:6px; background:%1; color:white;"
@@ -217,12 +197,10 @@ void AddFriendDialog::showCandidate(const Protocol::FriendCandidate &candidate)
 {
     m_target = candidate;
     const QString display = candidate.nickname.isEmpty() ? candidate.account : candidate.nickname;
-    m_avatar->setPixmap(Avatar::pixmap(candidate.avatar, 64, display));
-    m_name->setText(display);
-    m_account->setText(QStringLiteral("账号：%1").arg(candidate.account));
-    m_signature->setText(candidate.signature.isEmpty()
-                             ? QStringLiteral("这个人还没有填写签名")
-                             : candidate.signature);
+    m_profile->setInfo(candidate.avatar, display,
+                       candidate.account.isEmpty()
+                           ? QStringLiteral("账号未知")
+                           : QStringLiteral("账号：%1").arg(candidate.account));
 
     const bool can_send = !candidate.is_friend && !candidate.requested;
     m_send->setEnabled(can_send);

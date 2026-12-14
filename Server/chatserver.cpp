@@ -913,6 +913,10 @@ void ChatServer::handleMessage(QTcpSocket *sc, const Protocol::MessageData &msg)
         handleGroupLeaveMsg(sc, msg);
         break;
 
+    case Protocol::MessageType::Group_remove_member:
+        handleGroupRemoveMemberMsg(sc, msg);
+        break;
+
     case Protocol::MessageType::File_upload_begin:
         handleFileUploadBeginMsg(sc, msg);
         break;

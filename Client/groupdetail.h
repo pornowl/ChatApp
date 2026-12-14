@@ -15,6 +15,7 @@ class QToolButton;
 class QFrame;
 class QScrollArea;
 class QResizeEvent;
+class BaseProfile;
 
 // 可点击展开的编辑行：平时像一条设置项，点开后变成
 // “标题 + 保存/取消 + 输入框 + 行内提示”。
@@ -103,6 +104,8 @@ public:
     void showStatus(const QString &text, bool error = false);
 
 signals:    void backRequested();
+    void groupTitleSubmitted(const QString &name);
+    void groupAvatarSubmitted(const QString &avatar);
     void groupNameSubmitted(const QString &name);
     void myNicknameSubmitted(const QString &nickname);
     void inviteRequested();
@@ -120,6 +123,7 @@ private:
     void clearStatus();
     int columnCount() const;
     void applyTheme();
+    void updateProfilePermissions();
 
 private:
     qint64 m_group_id = 0;
@@ -130,10 +134,7 @@ private:
     int m_member_count = 0;
     QString m_my_nickname;
 
-    QLabel *m_avatar = nullptr;
-    QWidget *m_profile_text = nullptr;
-    QLabel *m_group_name_label = nullptr;
-    QLabel *m_group_id_label = nullptr;
+    BaseProfile *m_profile = nullptr;
     QLabel *m_count = nullptr;
     QLabel *m_banner = nullptr;
     QWidget *m_content = nullptr;

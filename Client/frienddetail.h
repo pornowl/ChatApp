@@ -9,6 +9,7 @@ class QPushButton;
 class EditableRow;
 class QScrollArea;
 class QWidget;
+class BaseProfile;
 
 // 好友详情：资料行 / 备注 / 删除好友
 class FriendDetailWidget : public QWidget
@@ -39,17 +40,18 @@ private:
 
     qint64 m_uid = 0;
     QString m_nickname;
+    QString m_signature_value;
     QString m_remark_value;
     bool m_muted_value = false;
     bool m_blocked_value = false;
 
     QWidget *m_content = nullptr;
     QWidget *m_profile_row = nullptr;
+    QWidget *m_signature_card = nullptr;
+    QLabel *m_signature_text = nullptr;
     QWidget *m_remark_card = nullptr;
     QScrollArea *m_scroll = nullptr;
-    QLabel *m_avatar = nullptr;
-    QLabel *m_name = nullptr;
-    QLabel *m_account = nullptr;
+    BaseProfile *m_profile = nullptr;
     EditableRow *m_remark_row = nullptr;
     QLabel *m_status = nullptr;
     QPushButton *m_delete = nullptr;

@@ -15,6 +15,7 @@
 #include <QCursor>
 #include <QScreen>
 #include <QTimer>
+#include <QRegion>
 
 namespace {
 
@@ -57,6 +58,11 @@ AvatarButton::AvatarButton(QWidget *parent)
     m_avatar = new QLabel(this);
     m_avatar->setGeometry(rect());
     m_avatar->setAlignment(Qt::AlignCenter);
+    // 头像最终必须只保留圆形区域，清理裁剪矩形四角可能残留的背景/阴影。
+    m_avatar->setAttribute(Qt::WA_TranslucentBackground, true);
+    m_avatar->setAutoFillBackground(false);
+    m_avatar->setStyleSheet(QStringLiteral("background:transparent; border:none;"));
+    m_avatar->setMask(QRegion(m_avatar->rect(), QRegion::Ellipse));
 
     setAvatarString(QStringLiteral("01.png"), QStringLiteral("?"));
 

@@ -259,12 +259,13 @@ void ChatServer::pushGroupListToMembers(qint64 group_id)
 }
 
 // 群名改了：广播给所有在线成员（详情页标题跟着变）
-void ChatServer::pushGroupRename(qint64 group_id, const QString &name)
+void ChatServer::pushGroupRename(qint64 group_id, const QString &name, const QString &avatar)
 {
     Protocol::GroupRenameResult res;
     res.ok = true;
     res.group_id = group_id;
     res.name = name;
+    res.avatar = avatar;
 
     Protocol::MessageData out;
     out.type = Protocol::MessageType::Group_rename_result;

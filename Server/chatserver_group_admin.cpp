@@ -422,15 +422,37 @@ void ChatServer::handleGroupRenameMsg(QTcpSocket *sc, const Protocol::MessageDat
     Protocol::GroupRenameResult res;
     res.group_id = req ? req->group_id : 0;
 
+    QSqlQuery gq;
+    qint64 owner_id = 0;
+    QString current_avatar;
+    bool group_exists = false;
+    if (req)
+    {
+        gq.prepare("SELECT owner_id, avatar FROM groups WHERE group_id = ?;");
+        gq.addBindValue(req->group_id);
+        if (gq.exec() && gq.next())
+        {
+            group_exists = true;
+            owner_id = gq.value(0).toLongLong();
+            current_avatar = gq.value(1).toString();
+        }
+    }
+    const QString avatar = req && !req->avatar.isEmpty() ? req->avatar : current_avatar;
+
     if (!req || me.m_user_id <= 0)
     {
         res.ok = false;
         res.err = QStringLiteral("请求格式非法");
     }
-    else if (!isGroupMember(req->group_id, me.m_user_id))
+    else if (!group_exists)
     {
         res.ok = false;
-        res.err = QStringLiteral("你不在这个群里");
+        res.err = QStringLiteral("群不存在");
+    }
+    else if (owner_id != me.m_user_id)
+    {
+        res.ok = false;
+        res.err = QStringLiteral("只有群主可以修改群资料");
     }
     else if (name.isEmpty())
     {
@@ -442,16 +464,22 @@ void ChatServer::handleGroupRenameMsg(QTcpSocket *sc, const Protocol::MessageDat
         res.ok = false;
         res.err = QStringLiteral("群名称最多 20 个字");
     }
+    else if (avatar.size() > 512 * 1024)
+    {
+        res.ok = false;
+        res.err = QStringLiteral("群头像数据过大");
+    }
     else
     {
         QSqlQuery up;
-        up.prepare("UPDATE groups SET name = ? WHERE group_id = ?;");
+        up.prepare("UPDATE groups SET name = ?, avatar = ? WHERE group_id = ?;");
         up.addBindValue(name);
+        up.addBindValue(avatar);
         up.addBindValue(req->group_id);
 
         if (!up.exec())
         {
-            LOG_DEBUG() << "修改群名失败:" << up.lastError().text();
+            LOG_DEBUG() << "修改群资料失败:" << up.lastError().text();
             res.ok = false;
             res.err = QStringLiteral("服务端保存失败，请重试");
         }
@@ -459,13 +487,14 @@ void ChatServer::handleGroupRenameMsg(QTcpSocket *sc, const Protocol::MessageDat
         {
             res.ok = true;
             res.name = name;
+            res.avatar = avatar;
         }
     }
 
     if (res.ok)
     {
-        // 所有人都要同步：详情页标题、会话标题、群列表
-        pushGroupRename(res.group_id, res.name);
+        // 所有人都要同步：详情页标题、会话标题、群列表、群头像
+        pushGroupRename(res.group_id, res.name, res.avatar);
         pushGroupListToMembers(res.group_id);
     }
     else
@@ -701,6 +730,86 @@ void ChatServer::deliverPendingGroupRequests(QTcpSocket *sc, qint64 user_id)
 
     if (count > 0)
         LOG_DEBUG() << "给 user_id=" << user_id << "补推了" << count << "条群申请";
+}
+
+void ChatServer::handleGroupRemoveMemberMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
+{
+    auto req = Protocol::GroupRemoveMemberRequest::fromJson(msg.data);
+    const ClientInfo &me = m_clients[sc];
+
+    Protocol::GroupRemoveMemberResult res;
+    res.group_id = req ? req->group_id : 0;
+    res.to_id = req ? req->to_id : 0;
+
+    if (!req || me.m_user_id <= 0)
+    {
+        res.err = QStringLiteral("请求格式非法");
+    }
+    else if (groupOwnerId(req->group_id) != me.m_user_id)
+    {
+        res.err = QStringLiteral("只有群主可以移出群成员");
+    }
+    else if (req->to_id <= 0 || req->to_id == me.m_user_id)
+    {
+        res.err = QStringLiteral("不能移出自己");
+    }
+    else if (!isGroupMember(req->group_id, req->to_id))
+    {
+        res.err = QStringLiteral("该成员不在群里");
+    }
+    else
+    {
+        QString group_name;
+        {
+            QSqlQuery gn;
+            gn.prepare("SELECT name FROM groups WHERE group_id = ?;");
+            gn.addBindValue(req->group_id);
+            if (gn.exec() && gn.next())
+                group_name = gn.value(0).toString();
+        }
+        QSqlQuery del;
+        del.prepare("DELETE FROM group_members WHERE group_id = ? AND user_id = ?;");
+        del.addBindValue(req->group_id);
+        del.addBindValue(req->to_id);
+        bool ok = del.exec();
+
+        QSqlQuery del_nick;
+        del_nick.prepare("DELETE FROM group_member_nicknames WHERE group_id = ? AND user_id = ?;");
+        del_nick.addBindValue(req->group_id);
+        del_nick.addBindValue(req->to_id);
+        del_nick.exec();
+
+        if (ok)
+        {
+            res.ok = true;
+            bumpGroupProfileVersion(req->group_id);
+            pushGroupListToMembers(req->group_id);
+            pushGroupMemberList(req->group_id);
+
+            if (QTcpSocket *removed = findSocketByUserId(req->to_id))
+            {
+                sendGroupList(removed);
+                Protocol::SystemNotice notice;
+                notice.kind = QStringLiteral("group_remove");
+                notice.title = QStringLiteral("移出群聊");
+                notice.body = QStringLiteral("你已被移出群聊「%1」").arg(group_name);
+                Protocol::MessageData nout;
+                nout.type = Protocol::MessageType::System_notice;
+                nout.data = notice.toJson();
+                sendMessage(removed, nout);
+            }
+        }
+        else
+        {
+            res.err = QStringLiteral("移出成员失败，请稍后重试");
+        }
+    }
+
+    Protocol::MessageData out;
+    out.type = Protocol::MessageType::Group_remove_member_result;
+    out.request_id = msg.request_id;
+    out.data = res.toJson();
+    sendMessage(sc, out);
 }
 
 void ChatServer::handleGroupLeaveMsg(QTcpSocket *sc, const Protocol::MessageData &msg)

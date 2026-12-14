@@ -6,6 +6,7 @@
 
 #include <QImage>
 #include <QPixmap>
+#include <QGraphicsDropShadowEffect>
 #include <QDialog>
 #include <QScreen>
 #include <QGuiApplication>
@@ -339,6 +340,39 @@ void TextBubble::setImageBytes(const QByteArray &raw)
     if (m_file)
         m_file->setVisible(false);
     m_text->setVisible(false);
+}
+
+void TextBubble::flashHighlight()
+{
+    // 刚重建出来的气泡还没完成 show，isVisible() 会返回 false；
+    // 这里按“有没有被显式隐藏”挑当前真正承载消息内容的控件
+    QWidget *target = nullptr;
+    if (m_text && !m_text->isHidden())
+        target = m_text;
+    else if (m_image && !m_image->isHidden())
+        target = m_image;
+    else if (m_file && !m_file->isHidden())
+        target = m_file;
+
+    if (!target)
+        return;
+
+    QColor glow = AppTheme::instance().accent();
+    glow.setAlpha(190);
+
+    auto *effect = new QGraphicsDropShadowEffect(target);
+    effect->setBlurRadius(28);
+    effect->setOffset(0, 0);
+    effect->setColor(glow);
+    target->setGraphicsEffect(effect);
+
+    // 连续点击时只让最后一次高亮生效
+    const int generation = ++m_flashGeneration;
+    QTimer::singleShot(1400, this, [this, target, generation]()
+    {
+        if (generation == m_flashGeneration && target)
+            target->setGraphicsEffect(nullptr);
+    });
 }
 
 void TextBubble::setStatus(const QString &status)

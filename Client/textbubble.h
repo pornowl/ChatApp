@@ -27,6 +27,9 @@ public:
                     const QDateTime &time, bool is_self, int max_bubble_width = 280,
                     int kind = 0);
 
+    // 搜索跳转命中后短暂高亮气泡，提示目标位置
+    void flashHighlight();
+
     // 自己发的消息显示状态：发送中 / 已发送 / 已送达 / 已读（显示在时间后面）
     void setStatus(const QString &status);
     void setFileDownloaded();
@@ -80,6 +83,7 @@ private:
     qint64  m_sender_id = 0;
     bool    m_is_self = false;
     int     m_maxContentWidth = 0;
+    int     m_flashGeneration = 0;
 };
 
 #endif // TEXTBUBBLE_H

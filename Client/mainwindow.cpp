@@ -61,7 +61,9 @@
 
 #include <QEvent>
 #include <QListView>
+#include <QListWidget>
 #include <QFrame>
+#include <QGraphicsDropShadowEffect>
 #include <QScrollArea>
 #include <QVBoxLayout>
 #include <QButtonGroup>
@@ -95,6 +97,20 @@ static QString groupRequestKey(qint64 group_id, qint64 from_id)
     return QStringLiteral("%1|%2").arg(group_id).arg(from_id);
 }
 
+// 搜索结果里的时间：今天只显示时分，今年显示月日，跨年显示完整日期
+static QString searchResultTime(qint64 ts)
+{
+    if (ts <= 0)
+        return QString();
+    const QDateTime dt = QDateTime::fromMSecsSinceEpoch(ts);
+    const QDate today = QDate::currentDate();
+    if (dt.date() == today)
+        return dt.toString(QStringLiteral("HH:mm"));
+    if (dt.date().year() == today.year())
+        return dt.toString(QStringLiteral("MM-dd HH:mm"));
+    return dt.toString(QStringLiteral("yyyy-MM-dd"));
+}
+
 MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
     : m_my_info(info), m_sc(sc),
       QWidget(parent), ui(new Ui::MainWindow)
@@ -122,6 +138,54 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
     connect(quick_add, &QPushButton::clicked, this, &MainWindow::on_btnQuickAdd_clicked);
     ui->editSearch->setMaximumWidth(ChatListWidth - 36);
     ui->btnCreateGroup->setVisible(false);
+
+    // 本地聊天记录搜索：输入框下方弹出的无边框结果列表，列表项复用 ChatItem
+    ui->editSearch->setClearButtonEnabled(true);
+    m_search_list = new QListWidget(this);
+    m_search_list->setObjectName(QStringLiteral("listSearch"));
+    m_search_list->setFrameShape(QFrame::NoFrame);
+    m_search_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_search_list->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    m_search_list->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_search_list->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_search_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_search_list->setUniformItemSizes(true);
+    m_search_list->setFocusPolicy(Qt::NoFocus);
+    m_search_list->hide();
+
+    // 结果浮层阴影：光晕会画到列表矩形之外，所以给窗口底部预留一点空间
+    auto *search_shadow = new QGraphicsDropShadowEffect(m_search_list);
+    search_shadow->setBlurRadius(20);
+    search_shadow->setOffset(0, 4);
+    search_shadow->setColor(QColor(0, 0, 0, 70));
+    m_search_list->setGraphicsEffect(search_shadow);
+
+    m_search_scrollbar_hide_timer = new QTimer(this);
+    m_search_scrollbar_hide_timer->setSingleShot(true);
+    m_search_scrollbar_hide_timer->setInterval(1400);
+    connect(m_search_scrollbar_hide_timer, &QTimer::timeout,
+            this, &MainWindow::hideSearchScrollBar);
+    connect(m_search_list->verticalScrollBar(), &QScrollBar::rangeChanged,
+            this, [this](int, int) { showSearchScrollBar(); });
+    connect(m_search_list->verticalScrollBar(), &QScrollBar::valueChanged,
+            this, [this](int) { showSearchScrollBar(); });
+
+    connect(ui->editSearch, &QLineEdit::textChanged, this, &MainWindow::runSearch);
+    connect(m_search_list, &QListWidget::itemClicked, this, [this](QListWidgetItem *item)
+    {
+        if (!item || item->data(RoleId).toLongLong() <= 0)
+            return;
+        const auto type = static_cast<ContactType>(item->data(RoleType).toInt());
+        const qint64 id = item->data(RoleId).toLongLong();
+        const QString name = item->data(RoleName).toString();
+        const qint64 local_id = item->data(RoleLocalId).toLongLong();
+        hideSearchList();
+        ui->editSearch->clear();
+        openConversation(type, id, name, local_id);
+        scrollToBubble(local_id);
+    });
+    ui->editSearch->installEventFilter(this);
+    m_search_list->viewport()->installEventFilter(this);
 
     m_friend_model = new ContactModel(this);
     m_group_model = new ContactModel(this);
@@ -452,10 +516,21 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
     m_scrollbar_hide_timer->setInterval(1400);
     connect(m_scrollbar_hide_timer, &QTimer::timeout, this, &MainWindow::hideChatScrollBar);
 
+    // 搜索结果跳转定位：布局/滚动范围还在变化时反复校正，稳定后自动失效
+    m_bubble_scroll_settle_timer = new QTimer(this);
+    m_bubble_scroll_settle_timer->setSingleShot(true);
+    m_bubble_scroll_settle_timer->setInterval(120);
+    connect(m_bubble_scroll_settle_timer, &QTimer::timeout, this, [this]()
+    {
+        m_scroll_target_local_id = 0;
+    });
+
     connect(ui->scrollMsgs->verticalScrollBar(), &QScrollBar::rangeChanged,
             this, [this](int, int max)
     {
-        if (m_stick_to_bottom)
+        if (m_scroll_target_local_id > 0)
+            applyPendingBubbleScroll();
+        else if (m_stick_to_bottom)
             ui->scrollMsgs->verticalScrollBar()->setValue(max);
         showChatScrollBar();
     });
@@ -1666,6 +1741,7 @@ void MainWindow::clearBubble()
 {
     m_bubble_by_request.clear();
     m_bubble_by_msg.clear();
+    m_bubble_by_local.clear();
     m_image_bubbles.clear();
     m_file_bubbles.clear();
 
@@ -1932,8 +2008,14 @@ void MainWindow::setUnread(const QString &key, int count)
 
 // ---------------------------------------------------------------- 打开会话
 
-void MainWindow::openConversation(ContactType type, qint64 id, const QString &title)
+void MainWindow::openConversation(ContactType type, qint64 id, const QString &title,
+                                  qint64 focus_local_id)
 {
+    hideSearchList();
+    m_scroll_target_local_id = 0;
+    if (m_bubble_scroll_settle_timer)
+        m_bubble_scroll_settle_timer->stop();
+
     if (m_detail_window && m_detail_window->isVisible())
         closeDetailWindow();
 
@@ -1985,7 +2067,29 @@ void MainWindow::openConversation(ContactType type, qint64 id, const QString &ti
     if (m_store.isOpen())
     {
         const bool is_group = (type == ContactType::Group);
-        const QList<LocalMessage> history = m_store.messages(static_cast<int>(type), id);
+        QList<LocalMessage> history = m_store.messages(static_cast<int>(type), id);
+
+        // 从搜索结果跳转过来：目标消息不在最近窗口里时，改为加载包含它的前后一段历史
+        if (focus_local_id > 0)
+        {
+            bool found = false;
+            for (const LocalMessage &m : history)
+            {
+                if (m.local_id == focus_local_id)
+                {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
+            {
+                const QList<LocalMessage> around =
+                    m_store.messagesAround(static_cast<int>(type), id, focus_local_id, 200);
+                if (!around.isEmpty())
+                    history = around;
+            }
+        }
+
         for (const LocalMessage &m : history)
         {
             QString who = m.is_self ? m_my_info.nickname : m.sender_name;
@@ -2036,6 +2140,8 @@ void MainWindow::openConversation(ContactType type, qint64 id, const QString &ti
                                            avatar, m.kind,
                                            m.sender_id > 0 ? m.sender_id
                                                            : (m.is_self ? m_my_info.uid : 0));
+            if (bubble)
+                m_bubble_by_local.insert(m.local_id, bubble);
             if (bubble && m.server_id > 0 && !is_group)
                 m_bubble_by_msg.insert(m.server_id, bubble);
 
@@ -2351,6 +2457,272 @@ void MainWindow::showTyping(qint64 uid, int peer_type, qint64 peer_id, bool typi
     }
 }
 
+// ---------------------------------------------------------------- 本地消息搜索
+
+QString MainWindow::searchPeerName(ContactType type, qint64 id, const QString &fallback,
+                                   QString *avatar) const
+{
+    QString name;
+    QString avatar_name;
+
+    if (type == ContactType::Group)
+    {
+        Protocol::GroupInfo g;
+        if (m_store.groupInfo(id, g))
+        {
+            name = g.name;
+            avatar_name = g.avatar;
+        }
+        if (name.isEmpty())
+            name = m_group_names.value(id);
+        if (avatar_name.isEmpty())
+            avatar_name = m_group_avatars.value(id);
+    }
+    else
+    {
+        Protocol::FriendInfo p;
+        if (m_store.userProfile(id, p))
+        {
+            name = p.remark.isEmpty()
+                       ? (p.nickname.isEmpty() ? p.account : p.nickname)
+                       : p.remark;
+            avatar_name = p.avatar;
+        }
+        if (avatar_name.isEmpty())
+            avatar_name = m_avatar_by_user.value(id);
+    }
+
+    if (name.isEmpty())
+        name = fallback;
+    if (name.isEmpty())
+    {
+        name = (type == ContactType::Group) ? QStringLiteral("群聊 #%1").arg(id)
+                                            : QStringLiteral("用户 #%1").arg(id);
+    }
+
+    if (avatar)
+        *avatar = avatar_name;
+    return name;
+}
+
+void MainWindow::runSearch(const QString &text)
+{
+    if (!m_search_list)
+        return;
+
+    const QString keyword = text.trimmed();
+    if (keyword.isEmpty())
+    {
+        hideSearchList();
+        return;
+    }
+
+    const QList<LocalSearchResult> results = m_store.searchMessages(keyword, 100);
+    m_search_list->clear();
+
+    if (results.isEmpty())
+    {
+        // 无结果时的占位项
+        auto *item = new QListWidgetItem;
+        item->setFlags(Qt::NoItemFlags);
+        item->setSizeHint(QSize(0, 64));
+
+        auto *empty = new QLabel(QStringLiteral("查找结果为空"), m_search_list);
+        empty->setObjectName(QStringLiteral("labelSearchEmpty"));
+        empty->setAlignment(Qt::AlignCenter);
+        empty->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+
+        m_search_list->addItem(item);
+        m_search_list->setItemWidget(item, empty);
+    }
+    else
+    {
+        // 每条搜索结果都重新构造一个 QListWidgetItem，
+        // 并用 chatitem.ui 新建一个 ChatItem 作为它的列表项控件（不使用会话列表里的旧控件）
+        for (const LocalSearchResult &r : results)
+        {
+            const auto type = static_cast<ContactType>(r.peer_type);
+            QString avatar;
+            const QString name = searchPeerName(type, r.peer_id, r.peer_name, &avatar);
+
+            QString summary = previewText(r.body, r.kind);
+            summary.replace(QLatin1Char('\n'), QLatin1Char(' '));
+            summary.replace(QLatin1Char('\r'), QLatin1Char(' '));
+
+            auto *item = new QListWidgetItem;
+            item->setData(RoleId, r.peer_id);
+            item->setData(RoleType, r.peer_type);
+            item->setData(RoleName, name);
+            item->setData(RoleLocalId, r.local_id);
+            item->setSizeHint(QSize(0, 64));
+
+            auto *widget = new ChatItem;
+            widget->updateInfo(name, summary, searchResultTime(r.ts));
+            widget->setAvatar(avatar, name);
+            widget->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+
+            m_search_list->addItem(item);
+            m_search_list->setItemWidget(item, widget);
+        }
+    }
+
+    updateSearchListGeometry();
+    m_search_list->show();
+    m_search_list->raise();
+
+    // 列表内高度/滚动范围在显示后才会结算，下一轮事件循环再决定滚动条
+    QTimer::singleShot(0, this, [this]()
+    {
+        if (!m_search_list || !m_search_list->isVisible())
+            return;
+
+        QScrollBar *bar = m_search_list->verticalScrollBar();
+        if (bar->maximum() <= 0)
+        {
+            bar->hide();
+            if (m_search_scrollbar_hide_timer)
+                m_search_scrollbar_hide_timer->stop();
+        }
+        else
+        {
+            showSearchScrollBar();
+        }
+    });
+}
+
+void MainWindow::hideSearchList()
+{
+    if (m_search_scrollbar_hide_timer)
+        m_search_scrollbar_hide_timer->stop();
+    if (!m_search_list)
+        return;
+
+    m_search_list->verticalScrollBar()->hide();
+    m_search_list->hide();
+    m_search_list->clear();
+}
+
+void MainWindow::updateSearchListGeometry()
+{
+    if (!m_search_list)
+        return;
+
+    // 宽度固定为左侧列表列宽，高度按列表项总高增长；但不能越过主窗口下边界
+    const QPoint anchor = ui->editSearch->mapTo(this,
+                                                QPoint(0, ui->editSearch->height() + 4));
+    int width = ui->stackList->width();
+    if (width <= 0)
+        width = ChatListWidth;
+
+    int content_height = 0;
+    for (int i = 0; i < m_search_list->count(); ++i)
+    {
+        const QListWidgetItem *item = m_search_list->item(i);
+        content_height += item->sizeHint().height();
+    }
+
+    // 下方给阴影留出空间，避免光晕被主窗口下边界裁掉
+    const int max_height = qMax(0, height() - anchor.y() - 20);
+    const int list_height = qMin(content_height, max_height);
+    // 整体右移 15px：避免浮层左边缘与下方会话项重合
+    const int list_x = anchor.x() + 15;
+    m_search_list->setFixedWidth(width);
+    m_search_list->setFixedHeight(list_height);
+    m_search_list->move(list_x, anchor.y());
+}
+
+void MainWindow::showSearchScrollBar()
+{
+    if (!m_search_list || !m_search_list->isVisible())
+        return;
+
+    QScrollBar *bar = m_search_list->verticalScrollBar();
+    if (bar->maximum() <= 0)   // 当前高度装得下全部结果，不需要滚动条
+    {
+        bar->hide();
+        if (m_search_scrollbar_hide_timer)
+            m_search_scrollbar_hide_timer->stop();
+        return;
+    }
+
+    bar->setVisible(true);
+    if (m_search_scrollbar_hide_timer)
+        m_search_scrollbar_hide_timer->start();
+}
+
+void MainWindow::hideSearchScrollBar()
+{
+    if (!m_search_list)
+        return;
+
+    QScrollBar *bar = m_search_list->verticalScrollBar();
+    if (bar->maximum() <= 0)
+    {
+        bar->hide();
+        return;
+    }
+    if (bar->isSliderDown() || bar->underMouse())
+    {
+        if (m_search_scrollbar_hide_timer)
+            m_search_scrollbar_hide_timer->start(800);
+        return;
+    }
+    bar->hide();
+}
+
+void MainWindow::scrollToBubble(qint64 local_id)
+{
+    if (local_id <= 0 || !m_bubble_by_local.contains(local_id))
+        return;
+
+    if (TextBubble *bubble = m_bubble_by_local.value(local_id, nullptr))
+        bubble->flashHighlight();
+
+    // 不要跟随底部；等本轮布局结算后再定位到目标气泡
+    m_scroll_target_local_id = local_id;
+    m_stick_to_bottom = false;
+
+    // 立即尝试一次；如果这时滚动范围还没结算完，后面的 rangeChanged 会继续校正
+    applyPendingBubbleScroll();
+    QTimer::singleShot(0, this, [this, local_id]()
+    {
+        if (m_scroll_target_local_id == local_id)
+            applyPendingBubbleScroll();
+    });
+}
+
+void MainWindow::applyPendingBubbleScroll()
+{
+    if (m_scroll_target_local_id <= 0)
+        return;
+
+    TextBubble *bubble = m_bubble_by_local.value(m_scroll_target_local_id, nullptr);
+    if (!bubble)
+        return;
+
+    if (QLayout *message_layout = ui->scrollAreaWidgetContents->layout())
+        message_layout->activate();
+
+    QScrollBar *bar = ui->scrollMsgs->verticalScrollBar();
+    if (bar->maximum() <= 0)
+    {
+        // 滚动范围还没出来，保持待定位状态，等 rangeChanged 再次触发
+        if (m_bubble_scroll_settle_timer)
+            m_bubble_scroll_settle_timer->start();
+        return;
+    }
+
+    const int y = bubble->mapTo(ui->scrollAreaWidgetContents, QPoint(0, 0)).y();
+    const int target = qBound(bar->minimum(), y - 8, bar->maximum());
+    m_stick_to_bottom = false;
+    bar->setValue(target);
+    showChatScrollBar();
+
+    // 布局可能还会触发几次 rangeChanged；等范围稳定一段时间后再清除目标
+    if (m_bubble_scroll_settle_timer)
+        m_bubble_scroll_settle_timer->start();
+}
+
 void MainWindow::showChatScrollBar()
 {
     if (!m_scrollbar_hide_timer)
@@ -2398,6 +2770,23 @@ void MainWindow::applyTheme()
 
     ui->scrollMsgs->verticalScrollBar()->setStyleSheet(t.scrollBarStyle());
     ui->listChats->verticalScrollBar()->setStyleSheet(t.scrollBarStyle());
+
+    if (m_search_list)
+    {
+        // 浅灰色底 + 阴影，让结果浮层从主窗口白色背景里区分出来
+        const QColor search_bg = t.isDark() ? QColor(0x33, 0x35, 0x3b)
+                                            : QColor(0xee, 0xf0, 0xf3);
+        m_search_list->setStyleSheet(QStringLiteral(
+            "QListWidget#listSearch { background:%1; border:none; outline:0; }"
+            "QLabel#labelSearchEmpty { color:%2; font-size:12px; }")
+            .arg(t.css(search_bg), t.css(t.textSecondary())));
+        m_search_list->viewport()->setStyleSheet(
+            QStringLiteral("background:%1;").arg(t.css(search_bg)));
+        m_search_list->verticalScrollBar()->setStyleSheet(t.scrollBarStyle());
+
+        if (auto *shadow = qobject_cast<QGraphicsDropShadowEffect *>(m_search_list->graphicsEffect()))
+            shadow->setColor(QColor(0, 0, 0, t.isDark() ? 150 : 70));
+    }
 
     if (m_btn_chat_more)
         m_btn_chat_more->setStyleSheet(QStringLiteral(
@@ -2577,6 +2966,13 @@ void MainWindow::switchListPage(int index)
     ui->editSearch->setMaximumWidth(qMax(120, width - 36));
     ui->stackList->setCurrentIndex(index);
     applyNavIcons();
+
+    // 列宽变化要等布局结束后才能体现到搜索结果浮层上
+    QTimer::singleShot(0, this, [this]()
+    {
+        if (m_search_list && m_search_list->isVisible())
+            updateSearchListGeometry();
+    });
 }
 
 void MainWindow::on_btnQuickAdd_clicked()
@@ -2669,6 +3065,11 @@ TextBubble *MainWindow::sendMessageBody(const QString &body, int kind)
 {
     if (m_current_peer_id <= 0)
         return nullptr;
+
+    // 发送新消息时以最新消息为准，取消尚未完成的搜索跳转定位
+    m_scroll_target_local_id = 0;
+    if (m_bubble_scroll_settle_timer)
+        m_bubble_scroll_settle_timer->stop();
 
     // 群消息判定：除了当前会话类型，再看一眼这个 id 是不是已知群。
     // 会话类型万一没同步（比如从历史恢复、或建群后切了页面），也不会把群消息当私聊发出去
@@ -2932,6 +3333,44 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
         && (event->type() == QEvent::Move || event->type() == QEvent::Resize))
     {
         m_detail_window->reposition(ui->scrollMsgs);
+    }
+
+    // 点击搜索框/结果列表以外的地方关闭搜索结果浮层
+    if (m_search_list && m_search_list->isVisible()
+        && event->type() == QEvent::MouseButtonPress)
+    {
+        auto *clicked = qobject_cast<QWidget *>(watched);
+
+        // 鼠标按下会先以 QWindow 事件的形式经过全局过滤器，再分发到具体 QWidget。
+        // 这里必须忽略 QWindow 那一层，否则点击结果项时会在事件到达列表前
+        // 就被误判成“点击外部”，先把浮层隐藏、搜索框清空，导致 itemClicked 不触发。
+        if (clicked)
+        {
+            const bool inside_search = clicked == m_search_list
+                || m_search_list->isAncestorOf(clicked)
+                || clicked == ui->editSearch
+                || ui->editSearch->isAncestorOf(clicked);
+            if (!inside_search)
+            {
+                hideSearchList();
+                ui->editSearch->clear();
+            }
+        }
+    }
+
+    // 滚轮/鼠标进入结果列表时临时显示滚动条，之后由定时器隐藏
+    if (m_search_list && (watched == m_search_list || watched == m_search_list->viewport())
+        && (event->type() == QEvent::Wheel || event->type() == QEvent::Enter))
+    {
+        showSearchScrollBar();
+    }
+
+    // 搜索框重新获得焦点且文字还在时恢复结果浮层
+    if (watched == ui->editSearch && event->type() == QEvent::FocusIn
+        && m_search_list && !m_search_list->isVisible()
+        && !ui->editSearch->text().trimmed().isEmpty())
+    {
+        runSearch(ui->editSearch->text());
     }
 
     if (watched == ui->editInput && event->type() == QEvent::KeyPress)
@@ -3704,6 +4143,8 @@ void MainWindow::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
     updateBubbleWidths();
+    if (m_search_list && m_search_list->isVisible())
+        updateSearchListGeometry();
     if (m_connection_banner)
         m_connection_banner->setGeometry(0, 37, width(), 30);
     if (m_title_bar)

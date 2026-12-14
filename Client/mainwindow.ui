@@ -148,8 +148,8 @@
              <height>40</height>
             </size>
            </property>
-           <property name="text">
-            <string>搜索</string>
+           <property name="placeholderText">
+            <string>搜索聊天记录</string>
            </property>
           </widget>
          </item>

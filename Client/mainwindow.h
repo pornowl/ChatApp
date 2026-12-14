@@ -34,6 +34,7 @@ class WindowTitleBar;
 class QButtonGroup;
 class QModelIndex;
 class QListView;
+class QListWidget;
 class ContactModel;
 class AddFriendDialog;
 class UserProfilePopup;
@@ -80,6 +81,7 @@ public:
     static constexpr int RoleId   = Qt::UserRole;
     static constexpr int RoleType = Qt::UserRole + 1;
     static constexpr int RoleName = Qt::UserRole + 2;
+    static constexpr int RoleLocalId = Qt::UserRole + 3;   // 搜索结果对应的本地消息 id
 
     static constexpr int StateNone = -100;
     static constexpr qint64 RequestEntryId      = -1;
@@ -145,7 +147,8 @@ private:
     void updateConversationPreview(const QString &key, const QString &text, const QString &time);
     void setUnread(const QString &key, int count);
     void updateContactName(ContactType type, qint64 id, const QString &name);
-    void openConversation(ContactType type, qint64 id, const QString &title);
+    void openConversation(ContactType type, qint64 id, const QString &title,
+                          qint64 focus_local_id = 0);
     void reportMessageState(qint64 msg_id, Protocol::MessageState state);
 
     // bubbles
@@ -172,6 +175,16 @@ private:
     void showChatScrollBar();
     void hideChatScrollBar();
     QString previewText(const QString &body, int kind) const;
+    // local message search
+    void runSearch(const QString &text);
+    void hideSearchList();
+    void updateSearchListGeometry();
+    void showSearchScrollBar();
+    void hideSearchScrollBar();
+    void scrollToBubble(qint64 local_id);
+    void applyPendingBubbleScroll();
+    QString searchPeerName(ContactType type, qint64 id, const QString &fallback,
+                           QString *avatar) const;
     int currentBubbleMaxWidth() const;
     void updateBubbleWidths();
     void sendImage(QImage img);
@@ -243,6 +256,8 @@ private:
     QHash<QString, int>               m_unread;
     QHash<QString, TextBubble *>      m_bubble_by_request;
     QHash<qint64,  TextBubble *>      m_bubble_by_msg;
+    QHash<qint64,  TextBubble *>      m_bubble_by_local;   // 本地消息 id -> 气泡（搜索跳转用）
+    qint64 m_scroll_target_local_id = 0;
     QHash<QString, PendingSend>       m_pending_sends;
 
     // friend requests
@@ -283,6 +298,9 @@ private:
     QSizeGrip *m_size_grip = nullptr;
     QTimer *m_typing_timer = nullptr;
     QTimer *m_scrollbar_hide_timer = nullptr;
+    QTimer *m_bubble_scroll_settle_timer = nullptr;
+    QListWidget *m_search_list = nullptr;
+    QTimer *m_search_scrollbar_hide_timer = nullptr;
     UserProfilePopup *m_profile_dialog = nullptr;
     qint64 m_last_typing_ms = 0;
 

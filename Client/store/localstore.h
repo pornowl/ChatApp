@@ -28,6 +28,18 @@ struct LocalMessage
     QString file_path;          // 下载到 Download 目录后的完整路径
 };
 
+// 本地聊天记录搜索结果（一条命中的消息）
+struct LocalSearchResult
+{
+    qint64  local_id = 0;
+    int     peer_type = 0;      // 0 = 好友，1 = 群聊
+    qint64  peer_id = 0;
+    QString body;
+    qint64  ts = 0;
+    int     kind = 0;
+    QString peer_name;          // conversations 里记录的会话名，仅作兜底
+};
+
 // 本地的一条会话（用于启动时重建 listChats）
 struct LocalSystemMessage
 {
@@ -128,8 +140,16 @@ public:
     // 删除一个会话的本地消息和会话行（服务端不动）
     bool deleteConversation(int peer_type, qint64 peer_id);
 
-    // 按时间升序取某个会话的消息
+    // 取某个会话最近的 limit 条消息，按时间升序返回（保证重进会话能看到刚发的消息）
     QList<LocalMessage> messages(int peer_type, qint64 peer_id, int limit = 200) const;
+
+    // 按消息内容搜索全部本地聊天记录，按时间倒序返回；keyword 为空时返回空列表
+    QList<LocalSearchResult> searchMessages(const QString &keyword, int limit = 100) const;
+
+    // 取包含 focus_local_id 的一段本地历史（前后各一半，共约 limit 条），按时间升序；
+    // 用于搜索结果跳转到最新窗口之外的老消息
+    QList<LocalMessage> messagesAround(int peer_type, qint64 peer_id,
+                                       qint64 focus_local_id, int limit = 200) const;
 
     // 按最后消息时间降序取全部会话
     QList<LocalConversation> conversations() const;

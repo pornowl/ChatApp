@@ -1,4 +1,4 @@
-﻿#include "groupdetail.h"
+#include "groupdetail.h"
 #include "baseprofile.h"
 #include "avatar.h"
 #include "theme.h"
@@ -491,6 +491,7 @@ GroupDetailWidget::GroupDetailWidget(QWidget *parent)
     content_layout->addWidget(rows_card);
 
     m_leave_button = new QPushButton(QStringLiteral("退出群聊"), content);
+    m_leave_button->setObjectName(QStringLiteral("leaveGroupButton"));
     m_leave_button->setCursor(Qt::PointingHandCursor);
     m_leave_button->setFixedHeight(40);
     m_leave_button->setStyleSheet(QStringLiteral(
@@ -592,6 +593,7 @@ void GroupDetailWidget::setGroup(qint64 group_id, qint64 my_id){
     if (m_profile)
         m_profile->setInfo(QString(), QString(), QStringLiteral("群号：%1").arg(m_group_id));
     updateProfilePermissions();
+    updateLeaveButton();
 
     rebuildGrid();
     updateGridHeight();
@@ -608,6 +610,7 @@ void GroupDetailWidget::setGroupInfo(const QString &name, qint64 owner_id, int m
         m_profile->setInfo(avatar, name, QStringLiteral("群号：%1").arg(m_group_id));
         updateProfilePermissions();
     }
+    updateLeaveButton();
 
     if (member_count > 0)
         m_member_count = member_count;
@@ -623,6 +626,18 @@ void GroupDetailWidget::updateProfilePermissions()
         return;
     const bool is_owner = m_owner_id > 0 && m_owner_id == m_my_id;
     m_profile->setPermissions(is_owner, is_owner, false);
+}
+
+void GroupDetailWidget::updateLeaveButton()
+{
+    if (!m_leave_button)
+        return;
+    const bool is_owner = m_owner_id > 0 && m_owner_id == m_my_id;
+    m_leave_button->setText(is_owner ? QStringLiteral("解散群聊")
+                                     : QStringLiteral("退出群聊"));
+    m_leave_button->setToolTip(is_owner
+                                   ? QStringLiteral("解散后群聊不可恢复")
+                                   : QStringLiteral("退出后不再接收该群消息"));
 }
 
 void GroupDetailWidget::setMembers(const QList<Protocol::GroupMemberInfo> &members)

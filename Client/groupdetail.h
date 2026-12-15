@@ -110,6 +110,7 @@ signals:    void backRequested();
     void myNicknameSubmitted(const QString &nickname);
     void inviteRequested();
     void memberClicked(qint64 user_id);
+    // 群主触发时由 MainWindow 解释为“解散群聊”，普通成员为“退出群聊”
     void leaveRequested();
 
 protected:
@@ -124,6 +125,7 @@ private:
     int columnCount() const;
     void applyTheme();
     void updateProfilePermissions();
+    void updateLeaveButton();
 
 private:
     qint64 m_group_id = 0;

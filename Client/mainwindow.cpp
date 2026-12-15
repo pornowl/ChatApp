@@ -55,6 +55,7 @@
 #include "invitefriendsdialog.h"
 #include "confirmdialog.h"
 #include "memberprofiledialog.h"
+#include "group_rules.h"
 #include "detailwindow.h"
 #include "icons/plusbutton.h"
 
@@ -1236,6 +1237,76 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
 
         refreshContactsPanel();
         QToolTip::showText(QCursor::pos(), QStringLiteral("已退出群聊"), this, QRect(), 3000);
+        break;
+    }
+    case Protocol::MessageType::Group_transfer_owner_result:
+    {
+        auto res = Protocol::GroupTransferOwnerResult::fromJson(msg.data);
+        if (!res)
+            break;
+
+        if (!res->ok)
+        {
+            if (m_group_detail && m_detail_group_id == res->group_id)
+                m_group_detail->showStatus(res->err, true);
+            if (!res->err.isEmpty())
+                QToolTip::showText(QCursor::pos(), res->err, this, QRect(), 3000);
+            break;
+        }
+
+        // 服务端已先后推送成员快照（新群主排第一）和群列表；
+        // 这里先保证当前详情页的群主/权限/按钮状态不等待网络刷新。
+        m_group_owners[res->group_id] = res->to_id;
+        if (m_group_detail && m_detail_group_id == res->group_id)
+        {
+            m_group_detail->setGroupInfo(m_group_names.value(res->group_id),
+                                         res->to_id,
+                                         m_group_member_counts.value(res->group_id),
+                                         m_group_avatars.value(res->group_id));
+            m_group_detail->showStatus(QStringLiteral("群主已转移"));
+        }
+        break;
+    }
+    case Protocol::MessageType::Group_dissolve_result:
+    {
+        auto res = Protocol::GroupDissolveResult::fromJson(msg.data);
+        if (!res)
+            break;
+
+        if (!res->ok)
+        {
+            if (m_group_detail && m_detail_group_id == res->group_id)
+                m_group_detail->showStatus(res->err, true);
+            if (!res->err.isEmpty())
+                QToolTip::showText(QCursor::pos(), res->err, this, QRect(), 3000);
+            break;
+        }
+
+        // 服务端已删除群；本地保留历史会话，但群列表和群资料立即清理。
+        m_group_names.remove(res->group_id);
+        m_group_avatars.remove(res->group_id);
+        m_group_owners.remove(res->group_id);
+        m_group_remarks.remove(res->group_id);
+        m_group_member_counts.remove(res->group_id);
+        m_group_profile_versions.remove(res->group_id);
+        m_my_group_nicknames.remove(res->group_id);
+        m_group_profile_requests.remove(res->group_id);
+        m_group_order.removeAll(res->group_id);
+        for (auto it = m_pending_group_requests.begin(); it != m_pending_group_requests.end();)
+        {
+            if (it.value().group_id == res->group_id)
+                it = m_pending_group_requests.erase(it);
+            else
+                ++it;
+        }
+        if (m_detail_group_id == res->group_id)
+        {
+            m_group_members.clear();
+            closeGroupDetail();
+        }
+
+        refreshContactsPanel();
+        QToolTip::showText(QCursor::pos(), QStringLiteral("群聊已解散"), this, QRect(), 3000);
         break;
     }
     case Protocol::MessageType::Group_nickname_result:
@@ -3839,6 +3910,26 @@ void MainWindow::onLeaveGroup()
     if (m_current_peer_type != ContactType::Group || m_current_peer_id <= 0)
         return;
 
+    const qint64 group_id = m_current_peer_id;
+    const bool is_owner = m_group_owners.value(group_id) == m_my_info.uid;
+
+    if (is_owner)
+    {
+        ConfirmDialog confirm(QStringLiteral("解散群聊"),
+                              QStringLiteral("确定解散该群聊吗？解散后所有成员将被移出，群聊不可恢复。"),
+                              QStringLiteral("解散"), this);
+        if (confirm.exec() != QDialog::Accepted)
+            return;
+
+        if (m_group_detail)
+            m_group_detail->showStatus(QStringLiteral("正在解散..."));
+
+        Protocol::GroupDissolveRequest req;
+        req.group_id = group_id;
+        m_sc->sendMessage(Protocol::MessageType::Group_dissolve, req.toJson());
+        return;
+    }
+
     ConfirmDialog confirm(QStringLiteral("退出群聊"),
                           QStringLiteral("确定退出该群聊吗？聊天记录不会删除。"),
                           QStringLiteral("退出"), this);
@@ -3849,7 +3940,7 @@ void MainWindow::onLeaveGroup()
         m_group_detail->showStatus(QStringLiteral("正在退出..."));
 
     Protocol::GroupLeaveRequest req;
-    req.group_id = m_current_peer_id;
+    req.group_id = group_id;
     m_sc->sendMessage(Protocol::MessageType::Group_leave, req.toJson());
 }
 
@@ -3871,16 +3962,36 @@ void MainWindow::showGroupMemberInfo(qint64 user_id)
     const Protocol::GroupMemberInfo member = m_group_members.value(user_id);
     const qint64 group_id = m_detail_group_id;
     const qint64 owner_id = m_group_owners.value(group_id);
-    const bool can_remove = owner_id == m_my_info.uid
+    const bool can_manage = owner_id == m_my_info.uid
                             && user_id != m_my_info.uid
                             && user_id != owner_id;
 
-    MemberProfileDialog dlg(member, can_remove, this);
-    if (dlg.exec() != QDialog::Accepted || !dlg.removeRequested())
+    MemberProfileDialog dlg(member, can_manage, can_manage, this);
+    if (dlg.exec() != QDialog::Accepted)
         return;
 
     const QString shown = member.group_nickname.isEmpty() ? member.nickname
                                                           : member.group_nickname;
+    if (dlg.transferRequested())
+    {
+        ConfirmDialog confirm(QStringLiteral("转移群主"),
+                              QStringLiteral("确定将群主身份转移给 %1 吗？转移后你将成为普通成员。")
+                                  .arg(shown),
+                              QStringLiteral("转移"), this);
+        if (confirm.exec() != QDialog::Accepted)
+            return;
+
+        Protocol::GroupTransferOwnerRequest req;
+        req.group_id = group_id;
+        req.to_id = user_id;
+        m_group_detail->showStatus(QStringLiteral("正在转移群主..."));
+        m_sc->sendMessage(Protocol::MessageType::Group_transfer_owner, req.toJson());
+        return;
+    }
+
+    if (!dlg.removeRequested())
+        return;
+
     ConfirmDialog confirm(QStringLiteral("移出群聊"),
                           QStringLiteral("确定将 %1 移出群聊吗？聊天记录不会删除。").arg(shown),
                           QStringLiteral("移出"), this);
@@ -3972,6 +4083,13 @@ void MainWindow::inviteFriendsToGroup()
 {
     if (m_detail_group_id <= 0)
         return;
+
+    if (m_group_member_counts.value(m_detail_group_id) >= GroupRules::kMemberLimit)
+    {
+        m_group_detail->showStatus(QStringLiteral("群成员已达 %1 人上限")
+                                       .arg(GroupRules::kMemberLimit), true);
+        return;
+    }
 
     if (m_invite_expected > 0)
     {

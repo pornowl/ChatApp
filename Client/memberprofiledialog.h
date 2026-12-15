@@ -12,7 +12,7 @@ class QLabel;
 class QPushButton;
 class WindowTitleBar;
 
-// 群成员资料卡：BaseProfile + 群昵称；群主额外显示移出群聊按钮。
+// 群成员资料卡：BaseProfile + 群昵称；群主额外显示“转移群主”和“移出群聊”。
 // 以无边框 Popup 形态展示，点击外部关闭。
 class MemberProfileDialog : public QDialog
 {
@@ -20,9 +20,11 @@ class MemberProfileDialog : public QDialog
 
 public:
     explicit MemberProfileDialog(const Protocol::GroupMemberInfo &member,
-                                 bool canRemove, QWidget *parent = nullptr);
+                                 bool canRemove, bool canTransfer,
+                                 QWidget *parent = nullptr);
 
     bool removeRequested() const { return m_removeRequested; }
+    bool transferRequested() const { return m_transferRequested; }
 
 private:
     void applyTheme();
@@ -31,7 +33,9 @@ private:
     QGraphicsDropShadowEffect *m_shadow = nullptr;
     BaseProfile *m_profile = nullptr;
     QLabel *m_group_nickname = nullptr;
+    QPushButton *m_transfer = nullptr;
     QPushButton *m_remove = nullptr;
+    bool m_transferRequested = false;
     bool m_removeRequested = false;
 };
 

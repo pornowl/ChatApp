@@ -11,7 +11,8 @@
 #include <QVBoxLayout>
 
 MemberProfileDialog::MemberProfileDialog(const Protocol::GroupMemberInfo &member,
-                                         bool canRemove, QWidget *parent)
+                                         bool canRemove, bool canTransfer,
+                                         QWidget *parent)
     : QDialog(parent, Qt::Popup | Qt::FramelessWindowHint)
 {
     setObjectName(QStringLiteral("memberProfileDialog"));
@@ -70,9 +71,23 @@ MemberProfileDialog::MemberProfileDialog(const Protocol::GroupMemberInfo &member
     nickname_layout->addWidget(m_group_nickname, 1);
     root->addWidget(nickname_card);
 
+    if (canTransfer)
+    {
+        m_transfer = new QPushButton(QStringLiteral("转移群主"), m_card);
+        m_transfer->setObjectName(QStringLiteral("memberTransferButton"));
+        m_transfer->setFixedHeight(34);
+        root->addWidget(m_transfer);
+        connect(m_transfer, &QPushButton::clicked, this, [this]()
+        {
+            m_transferRequested = true;
+            accept();
+        });
+    }
+
     if (canRemove)
     {
         m_remove = new QPushButton(QStringLiteral("移出群聊"), m_card);
+        m_remove->setObjectName(QStringLiteral("memberRemoveButton"));
         m_remove->setFixedHeight(34);
         root->addWidget(m_remove);
         connect(m_remove, &QPushButton::clicked, this, [this]()
@@ -84,7 +99,7 @@ MemberProfileDialog::MemberProfileDialog(const Protocol::GroupMemberInfo &member
 
     applyTheme();
 
-    // 高度由内部内容决定：有移出按钮时多出按钮高度，普通成员不会留下空白。
+    // 高度由内部内容决定：有操作按钮时多出对应高度，普通成员不会留下空白。
     setFixedWidth(400 + 32);
     setFixedHeight(32 + root->sizeHint().height() + 2);
 
@@ -123,6 +138,12 @@ void MemberProfileDialog::applyTheme()
     if (m_group_nickname)
         m_group_nickname->setStyleSheet(QStringLiteral("background:transparent; color:%1; font-size:13px;")
                                             .arg(primary));
+    if (m_transfer)
+        m_transfer->setStyleSheet(QStringLiteral(
+            "QPushButton { border:none; border-radius:6px; background:%1; color:white;"
+            " font-weight:600; }"
+            "QPushButton:hover { background:%2; }")
+            .arg(t.css(t.accent()), t.css(t.accent().darker(112))));
     if (m_remove)
         m_remove->setStyleSheet(QStringLiteral(
             "QPushButton { border:none; border-radius:6px; background:%1; color:white;"

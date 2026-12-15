@@ -53,6 +53,7 @@ qt_add_executable(ChatClient
     detailwindow.h detailwindow.cpp
     ../Common/passwordhash.h
     ../Common/accountrules.h
+    ../Common/group_rules.h
     icons/fileicon.h icons/fileicon.cpp
     icons/downloadicon.h icons/downloadicon.cpp
 )

@@ -25,6 +25,16 @@ qint64 ChatServer::groupOwnerId(qint64 group_id) const
     return 0;
 }
 
+int ChatServer::groupMemberCount(qint64 group_id) const
+{
+    QSqlQuery q;
+    q.prepare("SELECT COUNT(*) FROM group_members WHERE group_id = ?;");
+    q.addBindValue(group_id);
+    if (q.exec() && q.next())
+        return q.value(0).toInt();
+    return 0;
+}
+
 // 群内展示名：群内昵称优先，没设过就用账号昵称
 QString ChatServer::groupNickname(qint64 group_id, qint64 user_id) const
 {

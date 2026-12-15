@@ -917,6 +917,14 @@ void ChatServer::handleMessage(QTcpSocket *sc, const Protocol::MessageData &msg)
         handleGroupRemoveMemberMsg(sc, msg);
         break;
 
+    case Protocol::MessageType::Group_transfer_owner:
+        handleGroupTransferOwnerMsg(sc, msg);
+        break;
+
+    case Protocol::MessageType::Group_dissolve:
+        handleGroupDissolveMsg(sc, msg);
+        break;
+
     case Protocol::MessageType::File_upload_begin:
         handleFileUploadBeginMsg(sc, msg);
         break;

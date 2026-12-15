@@ -141,6 +141,10 @@ enum class MessageType : quint32
     Group_leave_result,         // 服务端 -> 客户端：退群结果
     Group_remove_member,        // 群主 -> 服务端：移出群成员
     Group_remove_member_result, // 服务端 -> 客户端：移出成员结果
+    Group_transfer_owner,       // 群主 -> 服务端：转移群主
+    Group_transfer_owner_result,// 服务端 -> 客户端：转移群主结果
+    Group_dissolve,             // 群主 -> 服务端：解散群聊
+    Group_dissolve_result,      // 服务端 -> 客户端：解散结果（成功时广播给所有成员）
     File_upload_begin,      // 客户端 -> 服务端：开始传文件（名字 + 大小）
     File_upload_begin_result,
     File_upload_chunk,      // 客户端 -> 服务端：一个分片
@@ -214,6 +218,10 @@ inline constexpr MessageTypeEntry kMessageTypes[] = {
     {MessageType::Group_leave_result, "group_leave_result"},
     {MessageType::Group_remove_member, "group_remove_member"},
     {MessageType::Group_remove_member_result, "group_remove_member_result"},
+    {MessageType::Group_transfer_owner, "group_transfer_owner"},
+    {MessageType::Group_transfer_owner_result, "group_transfer_owner_result"},
+    {MessageType::Group_dissolve, "group_dissolve"},
+    {MessageType::Group_dissolve_result, "group_dissolve_result"},
     {MessageType::File_upload_begin, "file_upload_begin"},
     {MessageType::File_upload_begin_result, "file_upload_begin_result"},
     {MessageType::File_upload_chunk, "file_upload_chunk"},
@@ -1901,6 +1909,111 @@ struct GroupLeaveResult
             return std::nullopt;
 
         GroupLeaveResult r;
+        r.ok = obj[Field::RES].toBool();
+        r.err = obj[Field::ERR].toString();
+        r.group_id = static_cast<qint64>(obj[Field::GROUP_ID].toDouble());
+        return r;
+    }
+};
+
+// 客户端 -> 服务端：群主把群主身份转让给指定成员
+struct GroupTransferOwnerRequest
+{
+    qint64 group_id = 0;
+    qint64 to_id = 0;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::GROUP_ID] = static_cast<double>(group_id);
+        obj[Field::TO_ID] = static_cast<double>(to_id);
+        return obj;
+    }
+
+    static std::optional<GroupTransferOwnerRequest> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::GROUP_ID) || !obj[Field::GROUP_ID].isDouble())
+            return std::nullopt;
+        if (!obj.contains(Field::TO_ID) || !obj[Field::TO_ID].isDouble())
+            return std::nullopt;
+        return GroupTransferOwnerRequest{
+            static_cast<qint64>(obj[Field::GROUP_ID].toDouble()),
+            static_cast<qint64>(obj[Field::TO_ID].toDouble())};
+    }
+};
+
+struct GroupTransferOwnerResult
+{
+    bool    ok = false;
+    QString err;
+    qint64  group_id = 0;
+    qint64  to_id = 0;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::RES] = ok;
+        obj[Field::ERR] = err;
+        obj[Field::GROUP_ID] = static_cast<double>(group_id);
+        obj[Field::TO_ID] = static_cast<double>(to_id);
+        return obj;
+    }
+
+    static std::optional<GroupTransferOwnerResult> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::RES) || !obj[Field::RES].isBool())
+            return std::nullopt;
+
+        GroupTransferOwnerResult r;
+        r.ok = obj[Field::RES].toBool();
+        r.err = obj[Field::ERR].toString();
+        r.group_id = static_cast<qint64>(obj[Field::GROUP_ID].toDouble());
+        r.to_id = static_cast<qint64>(obj[Field::TO_ID].toDouble());
+        return r;
+    }
+};
+
+// 客户端 -> 服务端：群主解散群聊
+struct GroupDissolveRequest
+{
+    qint64 group_id = 0;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::GROUP_ID] = static_cast<double>(group_id);
+        return obj;
+    }
+
+    static std::optional<GroupDissolveRequest> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::GROUP_ID) || !obj[Field::GROUP_ID].isDouble())
+            return std::nullopt;
+        return GroupDissolveRequest{static_cast<qint64>(obj[Field::GROUP_ID].toDouble())};
+    }
+};
+
+// 成功时广播给所有原成员；失败只回给发起人
+struct GroupDissolveResult
+{
+    bool    ok = false;
+    QString err;
+    qint64  group_id = 0;
+
+    QJsonObject toJson() const
+    {
+        QJsonObject obj;
+        obj[Field::RES] = ok;
+        obj[Field::ERR] = err;
+        obj[Field::GROUP_ID] = static_cast<double>(group_id);
+        return obj;
+    }
+
+    static std::optional<GroupDissolveResult> fromJson(const QJsonObject &obj)
+    {
+        if (!obj.contains(Field::RES) || !obj[Field::RES].isBool())
+            return std::nullopt;
+        GroupDissolveResult r;
         r.ok = obj[Field::RES].toBool();
         r.err = obj[Field::ERR].toString();
         r.group_id = static_cast<qint64>(obj[Field::GROUP_ID].toDouble());

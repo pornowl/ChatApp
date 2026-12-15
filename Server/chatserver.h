@@ -138,6 +138,8 @@ private:
     void handleGroupInviteMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleGroupLeaveMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleGroupRemoveMemberMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
+    void handleGroupTransferOwnerMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
+    void handleGroupDissolveMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
 
     void sendGroupList(QTcpSocket *sc);
     void sendGroupListResult(QTcpSocket *sc, const Protocol::GroupListResponse &list);
@@ -154,7 +156,10 @@ private:
     QList<qint64> relatedUserIds(qint64 user_id) const;
     void deliverPendingGroupRequests(QTcpSocket *sc, qint64 user_id);
     void deliverOfflineGroupMessages(QTcpSocket *sc, qint64 user_id);
+    void sendGroupRequestList(QTcpSocket *sc, qint64 user_id,
+                              const QString &request_id = QString());
     bool isGroupMember(qint64 group_id, qint64 user_id) const;
+    int groupMemberCount(qint64 group_id) const;
     qint64 groupOwnerId(qint64 group_id) const;
     QString groupNickname(qint64 group_id, qint64 user_id) const;
 

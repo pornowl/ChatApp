@@ -1,5 +1,6 @@
 #include "loginwindow.h"
 #include "ui_loginwindow.h"
+#include "accountrules.h"
 #include "passwordhash.h"
 #include "windowtitlebar.h"
 #include "theme.h"
@@ -64,6 +65,10 @@ LoginWindow::LoginWindow(ChatClient *sc, QWidget *parent)
     // 密码框掩码显示，界面上也不再出现明文
     ui->passwdLineEdit->setEchoMode(QLineEdit::Password);
     ui->newPasswdLineEdit->setEchoMode(QLineEdit::Password);
+
+    // 注册时的账号/昵称长度与个人资料修改保持一致
+    ui->newAccLineEdit->setMaxLength(AccountRules::kAccountMaxLength);
+    ui->newNameLineEdit->setMaxLength(AccountRules::kNicknameMaxLength);
 
     // 表单行内提示：登录页放在密码行下面，注册页放在昵称行下面。
     // 错误红字、成功绿字，不再用 QMessageBox。

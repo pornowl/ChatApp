@@ -9,9 +9,10 @@
 void ChatServer::deliverPendingFriendRequests(QTcpSocket *sc, qint64 user_id)
 {
     QSqlQuery q;
-    q.prepare("SELECT fr.from_id, u.account, u.nickname, fr.message "
+    q.prepare("SELECT fr.from_id, u.account, u.nickname, fr.message, fr.created_at "
               "FROM friend_requests fr JOIN users u ON u.user_id = fr.from_id "
-              "WHERE fr.to_id = ? AND fr.status = 0 ORDER BY fr.req_id;");
+              "WHERE fr.to_id = ? AND fr.status = 0 "
+              "ORDER BY fr.created_at DESC, fr.req_id DESC;");
     q.addBindValue(user_id);
     if (!q.exec())
     {
@@ -27,6 +28,7 @@ void ChatServer::deliverPendingFriendRequests(QTcpSocket *sc, qint64 user_id)
         push.from_account  = q.value(1).toString();
         push.from_nickname = q.value(2).toString();
         push.message       = q.value(3).toString();
+        push.ts            = q.value(4).toLongLong();
 
         Protocol::MessageData out;
         out.type = Protocol::MessageType::Friend_request_push;
@@ -424,12 +426,13 @@ void ChatServer::handleFriendRequestMsg(QTcpSocket *sc, const Protocol::MessageD
             }
             else
             {
+                const qint64 now = QDateTime::currentMSecsSinceEpoch();
                 QSqlQuery ins;
                 ins.prepare("INSERT INTO friend_requests(from_id, to_id, created_at, status, message) "
                             "VALUES (?, ?, ?, 0, ?);");
                 ins.addBindValue(me.m_user_id);
                 ins.addBindValue(req->to_id);
-                ins.addBindValue(QDateTime::currentMSecsSinceEpoch());
+                ins.addBindValue(now);
                 ins.addBindValue(req->message);
 
                 if (!ins.exec())
@@ -451,6 +454,7 @@ void ChatServer::handleFriendRequestMsg(QTcpSocket *sc, const Protocol::MessageD
                         push.from_account = me.m_account;
                         push.from_nickname = me.m_nickname;
                         push.message = req->message;
+                        push.ts = now;
 
                         Protocol::MessageData out;
                         out.type = Protocol::MessageType::Friend_request_push;
@@ -477,9 +481,10 @@ void ChatServer::handleFriendRequestListMsg(QTcpSocket *sc, const Protocol::Mess
         return;
 
     QSqlQuery q;
-    q.prepare("SELECT fr.from_id, u.account, u.nickname, fr.message "
+    q.prepare("SELECT fr.from_id, u.account, u.nickname, fr.message, fr.created_at "
               "FROM friend_requests fr JOIN users u ON u.user_id = fr.from_id "
-              "WHERE fr.to_id = ? AND fr.status = 0 ORDER BY fr.req_id;");
+              "WHERE fr.to_id = ? AND fr.status = 0 "
+              "ORDER BY fr.created_at DESC, fr.req_id DESC;");
     q.addBindValue(me);
 
     Protocol::FriendRequestList list;
@@ -492,6 +497,7 @@ void ChatServer::handleFriendRequestListMsg(QTcpSocket *sc, const Protocol::Mess
             push.from_account  = q.value(1).toString();
             push.from_nickname = q.value(2).toString();
             push.message       = q.value(3).toString();
+            push.ts            = q.value(4).toLongLong();
             list.requests.append(push);
         }
     }

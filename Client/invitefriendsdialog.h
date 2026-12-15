@@ -15,6 +15,7 @@ class QScrollArea;
 class QResizeEvent;
 class QFrame;
 class QGraphicsDropShadowEffect;
+class QEvent;
 class WindowTitleBar;
 
 // 现代风格的邀请好友进群弹窗。
@@ -30,6 +31,7 @@ public:
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     struct FriendRow {

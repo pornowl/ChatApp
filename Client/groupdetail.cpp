@@ -1,4 +1,4 @@
-#include "groupdetail.h"
+﻿#include "groupdetail.h"
 #include "baseprofile.h"
 #include "avatar.h"
 #include "theme.h"
@@ -6,7 +6,6 @@
 #include <QBuffer>
 #include <QFrame>
 #include <QFont>
-#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QKeyEvent>
@@ -27,14 +26,6 @@
 
 namespace
 {
-// 名字太长时省成“前 5 个字…”，完整内容放 tooltip
-QString elideName(const QString &name, int max_chars = 5)
-{
-    if (name.size() <= max_chars)
-        return name;
-    return name.left(max_chars) + QStringLiteral("…");
-}
-
 QString memberShownName(const Protocol::GroupMemberInfo &m)
 {
     if (!m.group_nickname.isEmpty())
@@ -139,7 +130,8 @@ EditableRow::EditableRow(const QString &title, QWidget *parent)
     m_value = new QLabel(m_display);
     m_value->setStyleSheet(QStringLiteral("color:#999999; font-size:13px;"));
     m_value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    m_value->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    m_value->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_value->setMinimumWidth(0);
 
     m_arrow = new QLabel(QStringLiteral("›"), m_display);
     m_arrow->setStyleSheet(QStringLiteral("color:#c0c0c0; font-size:16px;"));
@@ -256,7 +248,7 @@ void EditableRow::setValue(const QString &value)
 {
     m_fullValue = value;
     m_value->setToolTip(value);
-    updateValueElide();
+    updateValueText();
 }
 
 void EditableRow::setTransparentBackground(bool transparent)
@@ -295,7 +287,7 @@ void EditableRow::endEdit()
     clearMessage();
     setCursor(Qt::PointingHandCursor);
     updateGeometry();
-    updateValueElide();
+    updateValueText();
 }
 
 void EditableRow::setError(const QString &message)
@@ -323,11 +315,10 @@ void EditableRow::setMessage(const QString &message, const QString &color)
     updateGeometry();
 }
 
-// 值太长时按可用宽度省略，完整内容留在 tooltip 里
-void EditableRow::updateValueElide()
+// 不再用省略号截断，完整内容保留在 tooltip 里
+void EditableRow::updateValueText()
 {
-    const int available = qMax(40, m_value->width() - 4);
-    m_value->setText(m_value->fontMetrics().elidedText(m_fullValue, Qt::ElideRight, available));
+    m_value->setText(m_fullValue);
 }
 
 void EditableRow::mouseReleaseEvent(QMouseEvent *event)
@@ -340,7 +331,7 @@ void EditableRow::mouseReleaseEvent(QMouseEvent *event)
 void EditableRow::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
-    updateValueElide();
+    updateValueText();
 }
 
 bool EditableRow::eventFilter(QObject *watched, QEvent *event)
@@ -770,7 +761,7 @@ void GroupDetailWidget::rebuildGrid()
         auto *item = new QListWidgetItem(m_grid);
         item->setData(Qt::UserRole, m.user_id);
         item->setIcon(QIcon(memberPixmap(m, 48)));
-        item->setText(elideName(shown));
+        item->setText(shown);
         item->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
         item->setSizeHint(QSize(74, 88));
 
@@ -847,3 +838,4 @@ QSize GroupDetailWidget::sizeHint() const
 
     return QSize(m_content->sizeHint().width(), height);
 }
+

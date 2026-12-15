@@ -172,13 +172,14 @@ void ChatServer::handleGroupJoinMsg(QTcpSocket *sc, const Protocol::MessageData 
             }
             else
             {
+                const qint64 now = QDateTime::currentMSecsSinceEpoch();
                 QSqlQuery ins;
                 ins.prepare("INSERT INTO group_requests(group_id, from_id, message, created_at, status) "
                             "VALUES (?, ?, ?, ?, 0);");
                 ins.addBindValue(req->group_id);
                 ins.addBindValue(me.m_user_id);
                 ins.addBindValue(req->message);
-                ins.addBindValue(QDateTime::currentMSecsSinceEpoch());
+                ins.addBindValue(now);
 
                 if (!ins.exec())
                 {
@@ -202,6 +203,7 @@ void ChatServer::handleGroupJoinMsg(QTcpSocket *sc, const Protocol::MessageData 
                         push.from_account  = me.m_account;
                         push.from_nickname = me.m_nickname;
                         push.message       = req->message;
+                        push.ts            = now;
 
                         Protocol::MessageData out;
                         out.type = Protocol::MessageType::Group_request_push;
@@ -229,11 +231,12 @@ void ChatServer::handleGroupRequestListMsg(QTcpSocket *sc, const Protocol::Messa
     {
         // 只查"我是群主"的群下的申请
         QSqlQuery q;
-        q.prepare("SELECT r.group_id, g.name, r.from_id, u.account, u.nickname, r.message "
+        q.prepare("SELECT r.group_id, g.name, r.from_id, u.account, u.nickname, r.message, r.created_at "
                   "FROM group_requests r "
                   "JOIN groups g ON g.group_id = r.group_id "
                   "JOIN users u ON u.user_id = r.from_id "
-                  "WHERE g.owner_id = ? AND r.status = 0 ORDER BY r.req_id;");
+                  "WHERE g.owner_id = ? AND r.status = 0 "
+                  "ORDER BY r.created_at DESC, r.req_id DESC;");
         q.addBindValue(me);
 
         if (q.exec())
@@ -247,6 +250,7 @@ void ChatServer::handleGroupRequestListMsg(QTcpSocket *sc, const Protocol::Messa
                 p.from_account  = q.value(3).toString();
                 p.from_nickname = q.value(4).toString();
                 p.message       = q.value(5).toString();
+                p.ts            = q.value(6).toLongLong();
                 list.requests.append(p);
             }
         }
@@ -646,13 +650,14 @@ void ChatServer::handleGroupInviteMsg(QTcpSocket *sc, const Protocol::MessageDat
                         const QString inviter = me.m_nickname.isEmpty() ? me.m_account : me.m_nickname;
                         const QString message = QStringLiteral("由 %1 邀请加入").arg(inviter);
 
+                        const qint64 now = QDateTime::currentMSecsSinceEpoch();
                         QSqlQuery ins;
                         ins.prepare("INSERT INTO group_requests(group_id, from_id, message, created_at, status) "
                                     "VALUES (?, ?, ?, ?, 0);");
                         ins.addBindValue(req->group_id);
                         ins.addBindValue(req->to_id);
                         ins.addBindValue(message);
-                        ins.addBindValue(QDateTime::currentMSecsSinceEpoch());
+                        ins.addBindValue(now);
 
                         if (!ins.exec())
                         {
@@ -675,6 +680,7 @@ void ChatServer::handleGroupInviteMsg(QTcpSocket *sc, const Protocol::MessageDat
                                 push.from_account  = target.value(0).toString();
                                 push.from_nickname = target.value(1).toString();
                                 push.message       = message;
+                                push.ts            = now;
 
                                 Protocol::MessageData out;
                                 out.type = Protocol::MessageType::Group_request_push;
@@ -698,11 +704,12 @@ void ChatServer::handleGroupInviteMsg(QTcpSocket *sc, const Protocol::MessageDat
 void ChatServer::deliverPendingGroupRequests(QTcpSocket *sc, qint64 user_id)
 {
     QSqlQuery q;
-    q.prepare("SELECT r.group_id, g.name, r.from_id, u.account, u.nickname, r.message "
+    q.prepare("SELECT r.group_id, g.name, r.from_id, u.account, u.nickname, r.message, r.created_at "
               "FROM group_requests r "
               "JOIN groups g ON g.group_id = r.group_id "
               "JOIN users u ON u.user_id = r.from_id "
-              "WHERE g.owner_id = ? AND r.status = 0 ORDER BY r.req_id;");
+              "WHERE g.owner_id = ? AND r.status = 0 "
+              "ORDER BY r.created_at DESC, r.req_id DESC;");
     q.addBindValue(user_id);
     if (!q.exec())
     {
@@ -720,6 +727,7 @@ void ChatServer::deliverPendingGroupRequests(QTcpSocket *sc, qint64 user_id)
         push.from_account  = q.value(3).toString();
         push.from_nickname = q.value(4).toString();
         push.message       = q.value(5).toString();
+        push.ts            = q.value(6).toLongLong();
 
         Protocol::MessageData out;
         out.type = Protocol::MessageType::Group_request_push;

@@ -1,5 +1,6 @@
 #include "userprofilepopup.h"
 #include "baseprofile.h"
+#include "accountrules.h"
 #include "avatarbutton.h"
 #include "icons/editicon.h"
 #include "theme.h"
@@ -59,6 +60,8 @@ UserProfilePopup::UserProfilePopup(QWidget *parent)
 
     m_base = new BaseProfile(m_content);
     m_base->setEditable(true);
+    m_base->setEditMaxLengths(AccountRules::kNicknameMaxLength,
+                              AccountRules::kAccountMaxLength);
     content_layout->addWidget(m_base);
 
     m_line = new QFrame(m_content);

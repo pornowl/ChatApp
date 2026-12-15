@@ -17,6 +17,7 @@ public:
 
     void setAvatarString(const QString &avatar, const QString &fallback = QString());
     QPixmap avatarPixmap() const { return m_pixmap; }
+    void setAvatarSize(int size);
     void setEditable(bool editable);
 
 protected:
@@ -34,12 +35,16 @@ private:
     CameraIcon *m_camera_btn;
 
     QPixmap m_pixmap;               // 当前头像原图（未缩放）
+    QString m_avatar_name;
     QString m_fallback;
+    int m_size = 64;
+    bool m_custom_avatar = false;
     bool m_editing = false;
     bool m_editable = true;
 
     void setEditing(bool editing);
     void setAvatar(const QPixmap &pixmap);
+    void refreshDisplayPixmap();
 
 };
 

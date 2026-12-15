@@ -28,6 +28,8 @@ qt_add_executable(ChatClient
     mainwindow.h mainwindow.cpp mainwindow.ui
     selfinfo.h
     chatitem.h chatitem.cpp chatitem.ui
+    contactspanel.h contactspanel.cpp
+    elidedlabel.h elidedlabel.cpp
     textbubble.h textbubble.cpp textbubble.ui
     filemessagewidget.h filemessagewidget.cpp
     groupdetail.h groupdetail.cpp
@@ -43,8 +45,6 @@ qt_add_executable(ChatClient
     icons/editicon.h icons/editicon.cpp
     icons/navicons.h icons/navicons.cpp
     icons/plusbutton.h icons/plusbutton.cpp
-    contactmodel.h contactmodel.cpp
-    contactdelegate.h contactdelegate.cpp
     addfrienddialog.h addfrienddialog.cpp
     creategroupdialog.h creategroupdialog.cpp
     invitefriendsdialog.h invitefriendsdialog.cpp
@@ -52,6 +52,7 @@ qt_add_executable(ChatClient
     memberprofiledialog.h memberprofiledialog.cpp
     detailwindow.h detailwindow.cpp
     ../Common/passwordhash.h
+    ../Common/accountrules.h
     icons/fileicon.h icons/fileicon.cpp
     icons/downloadicon.h icons/downloadicon.cpp
 )

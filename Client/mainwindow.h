@@ -2,6 +2,7 @@
 #define MAINWINDOW_H
 
 #include <QWidget>
+#include <QList>
 #include <QListWidgetItem>
 #include <QHash>
 #include <QSet>
@@ -32,16 +33,14 @@ class QEvent;
 class QSizeGrip;
 class WindowTitleBar;
 class QButtonGroup;
-class QModelIndex;
-class QListView;
 class QListWidget;
 class QSplitter;
-class ContactModel;
 class AddFriendDialog;
 class UserProfilePopup;
 class DetailWindow;
 class GroupDetailWidget;
 class FriendDetailWidget;
+class ContactsPanel;
 
 namespace Ui {
 class MainWindow;
@@ -86,8 +85,6 @@ public:
     static constexpr int RoleLocalId = Qt::UserRole + 3;   // 搜索结果对应的本地消息 id
 
     static constexpr int StateNone = -100;
-    static constexpr qint64 RequestEntryId      = -1;
-    static constexpr qint64 GroupRequestEntryId = -2;
 
     static constexpr int ChatListWidth  = 220;
     static constexpr int ContactsWidth  = 280;
@@ -122,31 +119,23 @@ private slots:
     void on_btnQuickAdd_clicked();
     void on_btnAvatar_clicked();
     void on_listChats_itemClicked(QListWidgetItem *item);
-    void on_listFriends_clicked(const QModelIndex &index);
-    void on_listGroups_clicked(const QModelIndex &index);
     void on_listChats_customContextMenuRequested(const QPoint &pos);    void deleteConversation(const QString &key);
     void on_btnSend_clicked();
     void on_btnEmoji_clicked();
     void on_btnImage_clicked();
     void on_btnFile_clicked();
 
-    void on_btnRequestsBack_clicked();
-    void on_btnAcceptRequest_clicked();
-    void on_btnRejectRequest_clicked();
-
-    void on_btnCreateGroup_clicked();
-    void on_btnGroupRequestsBack_clicked();
-    void on_btnAcceptGroupRequest_clicked();
-    void on_btnRejectGroupRequest_clicked();
-
-    void on_btnTabFriends_clicked();
-    void on_btnTabGroups_clicked();
 
 private:
+    void openCreateGroupDialog();
+
     // conversations
     void rebuildConversationsFromStore();
     QListWidgetItem *ensureConversation(ContactType type, qint64 id, const QString &title);
-    void updateConversationPreview(const QString &key, const QString &text, const QString &time);
+    void updateConversationPreview(const QString &key, const QString &text,
+                                   const QString &time, qint64 ts);
+    void sortConversationList();
+    bool isChatPageVisible() const;
     void setUnread(const QString &key, int count);
     void updateContactName(ContactType type, qint64 id, const QString &name);
     void openConversation(ContactType type, qint64 id, const QString &title,
@@ -200,23 +189,13 @@ private:
     void startDownload(const QString &file_id, const QString &name);
 
     // contacts
-    void addContact(ContactType type, qint64 id,
-                    const QString &display_name, const QString &subtitle = QString(),
-                    const QString &avatar = QString(), bool online = false,
-                    bool muted = false, int badge = 0,
-                    bool request = false, bool empty = false);
+    void setupContactsPanel();
+    void refreshContactsPanel();
     void rebuildFriendList(const QList<Protocol::FriendInfo> &friends);
-    void ensureRequestEntry();
-    void updateRequestEntry();
-    void refreshRequestList();
     void removePendingRequest(qint64 from_id);
 
     // groups
-    void ensureGroupRequestEntry();
-    void updateGroupRequestEntry();
-    void refreshGroupRequestList();
     void rebuildGroupColumn(const QList<Protocol::GroupInfo> &groups);
-    void replyGroupRequest(bool accept);
 
     // group detail（群聊详情页）
     void openGroupDetail();
@@ -226,7 +205,6 @@ private:
     void onGroupNameSubmitted(const QString &name);
     void onMyNicknameSubmitted(const QString &nickname);
     void inviteFriendsToGroup();
-    void updateGroupListText(qint64 group_id);
 
     // friend / group detail 入口与删除/退群
     void openChatDetail();
@@ -286,14 +264,15 @@ private:
     QHash<qint64, Protocol::GroupMemberInfo> m_group_members;
     QHash<qint64, QString> m_my_group_nicknames;  // group_id -> 我在本群的昵称
     QHash<qint64, Protocol::FriendInfo> m_friends; // 好友快照：邀请好友时选人用
+    QList<qint64> m_friend_order;                  // 好友列表顺序（服务端返回顺序）
+    QList<qint64> m_group_order;                   // 群聊列表顺序（服务端返回顺序）
     QHash<qint64, QString> m_group_remarks;       // 群备注（本地）
-    ContactModel *m_friend_model = nullptr;
-    ContactModel *m_group_model = nullptr;
     QHash<qint64, bool> m_online_by_user;
     QHash<qint64, qint64> m_typing_until;          // uid -> 到期时间
     QPushButton *m_btn_system = nullptr;
     QLabel *m_system_badge = nullptr;
     QButtonGroup *m_nav_group = nullptr;
+    ContactsPanel *m_contacts_panel = nullptr;
     QWidget *m_quick_add_menu = nullptr;
     AddFriendDialog *m_add_friend_dialog = nullptr;
     DetailWindow *m_detail_window = nullptr;

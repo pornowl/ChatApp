@@ -125,8 +125,29 @@ bool AvatarButton::eventFilter(
 void AvatarButton::setAvatarString(const QString &avatar, const QString &fallback)
 {
     m_fallback = fallback;
+    m_avatar_name = avatar;
+    m_custom_avatar = false;
     m_pixmap = Avatar::rawPixmap(avatar);
-    m_avatar->setPixmap(Avatar::pixmap(avatar, 64, fallback));
+    refreshDisplayPixmap();
+}
+
+void AvatarButton::setAvatarSize(int size)
+{
+    m_size = qMax(16, size);
+    const QRect target(0, 0, m_size, m_size);
+    setFixedSize(m_size, m_size);
+    m_avatar->setGeometry(target);
+    m_avatar->setMask(QRegion(target, QRegion::Ellipse));
+    m_camera_btn->setGeometry(target);
+    refreshDisplayPixmap();
+}
+
+void AvatarButton::refreshDisplayPixmap()
+{
+    if (m_custom_avatar)
+        m_avatar->setPixmap(circularAvatar(m_pixmap, m_size, m_avatar->devicePixelRatioF()));
+    else
+        m_avatar->setPixmap(Avatar::pixmap(m_avatar_name, m_size, m_fallback));
 }
 
 void AvatarButton::setEditable(bool editable)
@@ -150,9 +171,11 @@ void AvatarButton::setEditing(bool editing)
 void AvatarButton::setAvatar(const QPixmap &pixmap)
 {
     m_pixmap = pixmap;
+    m_avatar_name.clear();
+    m_custom_avatar = true;
 
     // 显示成圆形：四角透明（由 circularAvatar 用圆形裁剪得到），高分屏下边缘也清晰
-    m_avatar->setPixmap(circularAvatar(pixmap, 64, m_avatar->devicePixelRatioF()));
+    refreshDisplayPixmap();
 
     emit avatarChanged(pixmap);
 }

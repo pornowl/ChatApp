@@ -3,6 +3,7 @@
 #include "logger.h"
 #include "servermetrics.h"
 #include "tokens.h"
+#include "accountrules.h"
 
 #include <QDateTime>
 #include <QPasswordDigestor>
@@ -128,7 +129,33 @@ void ChatServer::handleRegisterMsg(QTcpSocket *sc, const Protocol::MessageData &
         return;
     }
 
-    const QString account = req->account.trimmed();
+    const AccountRules::CheckResult account_check = AccountRules::checkAccount(req->account);
+    const AccountRules::CheckResult nickname_check = AccountRules::checkNickname(req->nickname);
+    const AccountRules::CheckResult password_check = AccountRules::checkPassword(req->password);
+
+    if (!account_check.ok)
+    {
+        res.ok = false;
+        res.err = account_check.error;
+        sendRegisterResponse(sc, request_id, res);
+        return;
+    }
+    if (!nickname_check.ok)
+    {
+        res.ok = false;
+        res.err = nickname_check.error;
+        sendRegisterResponse(sc, request_id, res);
+        return;
+    }
+    if (!password_check.ok)
+    {
+        res.ok = false;
+        res.err = password_check.error;
+        sendRegisterResponse(sc, request_id, res);
+        return;
+    }
+
+    const QString account = account_check.value;
 
     QString limit_err;
     if (!allowAuthAttempt(sc, account, false, limit_err))
@@ -174,7 +201,7 @@ void ChatServer::handleRegisterMsg(QTcpSocket *sc, const Protocol::MessageData &
     m_auth_queue.ref();
     ServerMetrics::instance().setAuthPending(m_auth_queue.loadAcquire());
 
-    const QString nickname = req->nickname;
+    const QString nickname = nickname_check.value;
     const QString client_hash = req->password;
     const QString salt = randomSalt();
     const QString avatar = randomAvatar();

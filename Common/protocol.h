@@ -772,6 +772,7 @@ struct FriendRequestPush
     QString from_account;
     QString from_nickname;
     QString message;
+    qint64  ts = 0;             // 申请创建时间（服务端毫秒时间戳）
 
     QJsonObject toJson() const
     {
@@ -780,6 +781,7 @@ struct FriendRequestPush
         obj[Field::ACCOUNT] = from_account;
         obj[Field::NICKNAME] = from_nickname;
         obj[Field::MESSAGE] = message;
+        obj[Field::TS] = static_cast<double>(ts);
         return obj;
     }
 
@@ -793,6 +795,7 @@ struct FriendRequestPush
         p.from_account = obj[Field::ACCOUNT].toString();
         p.from_nickname = obj[Field::NICKNAME].toString();
         p.message = obj[Field::MESSAGE].toString();
+        p.ts = static_cast<qint64>(obj[Field::TS].toDouble());
         return p;
     }
 };
@@ -1020,6 +1023,7 @@ struct GroupRequestPush
     QString from_account;
     QString from_nickname;
     QString message;
+    qint64  ts = 0;             // 申请创建时间（服务端毫秒时间戳）
 
     QJsonObject toJson() const
     {
@@ -1030,6 +1034,7 @@ struct GroupRequestPush
         obj[Field::ACCOUNT] = from_account;
         obj[Field::NICKNAME] = from_nickname;
         obj[Field::MESSAGE] = message;
+        obj[Field::TS] = static_cast<double>(ts);
         return obj;
     }
 
@@ -1045,6 +1050,7 @@ struct GroupRequestPush
         p.from_account = obj[Field::ACCOUNT].toString();
         p.from_nickname = obj[Field::NICKNAME].toString();
         p.message = obj[Field::MESSAGE].toString();
+        p.ts = static_cast<qint64>(obj[Field::TS].toDouble());
         return p;
     }
 };

@@ -4,12 +4,14 @@
 #include "windowtitlebar.h"
 
 #include <QCheckBox>
+#include <QEvent>
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
@@ -169,6 +171,12 @@ InviteFriendsDialog::InviteFriendsDialog(const QList<Protocol::FriendInfo> &cand
         list_layout->addWidget(row);
 
         connect(check, &QCheckBox::toggled, this, [this]() { updateSelection(); });
+
+        // 整行都可点击选中，避免只点右侧小方框才会勾选、误以为“邀请”按钮没反应。
+        row->installEventFilter(this);
+        avatar->installEventFilter(this);
+        name->installEventFilter(this);
+        account->installEventFilter(this);
     }
     list_layout->addStretch(1);
     m_scroll->setWidget(content);
@@ -217,6 +225,36 @@ QList<qint64> InviteFriendsDialog::selectedIds() const
             ids.append(row.friendId);
     }
     return ids;
+}
+
+bool InviteFriendsDialog::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::MouseButtonPress)
+    {
+        if (auto *mouse = dynamic_cast<QMouseEvent *>(event);
+            mouse && mouse->button() == Qt::LeftButton)
+        {
+            if (auto *widget = qobject_cast<QWidget *>(watched))
+            {
+                for (const FriendRow &fr : m_rows)
+                {
+                    if (!fr.row)
+                        continue;
+                    if (widget != fr.row && !fr.row->isAncestorOf(widget))
+                        continue;
+
+                    // 复选框自己处理点击；已有成员不能选中。
+                    if (fr.check && fr.check->isEnabled())
+                    {
+                        fr.check->toggle();
+                        return true;
+                    }
+                    return false;
+                }
+            }
+        }
+    }
+    return QDialog::eventFilter(watched, event);
 }
 
 void InviteFriendsDialog::resizeEvent(QResizeEvent *event)

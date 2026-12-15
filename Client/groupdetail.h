@@ -50,7 +50,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    void updateValueElide();
+    void updateValueText();
     void setMessage(const QString &message, const QString &color);
 
 private:

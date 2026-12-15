@@ -1,6 +1,7 @@
 // 个人资料、在线状态、正在输入、好友设置
 #include "chatserver.h"
 #include "logger.h"
+#include "accountrules.h"
 
 #include <QDateTime>
 #include <QSet>
@@ -124,70 +125,73 @@ void ChatServer::handleProfileUpdateMsg(QTcpSocket *sc, const Protocol::MessageD
     {
         res.err = QStringLiteral("未登录");
     }
-    else if (req->nickname.trimmed().isEmpty() || req->nickname.size() > 32)
-    {
-        res.err = QStringLiteral("昵称不能为空且最多 32 个字符");
-    }
-    else if (req->signature.size() > 100)
-    {
-        res.err = QStringLiteral("签名最多 100 个字符");
-    }
-    else if (req->avatar.size() > 512 * 1024)
-    {
-        res.err = QStringLiteral("头像数据过大");
-    }
     else
     {
-        const QString new_account = req->account.trimmed().isEmpty()
-                                        ? me.m_account
-                                        : req->account.trimmed();
-        bool account_ok = true;
-        if (new_account.size() > 32)
+        const AccountRules::CheckResult nickname_check =
+            AccountRules::checkNickname(req->nickname);
+        if (!nickname_check.ok)
         {
-            res.err = QStringLiteral("账号最多 32 个字符");
-            account_ok = false;
+            res.err = nickname_check.error;
         }
-        else if (new_account != me.m_account)
+        else if (req->signature.size() > 100)
         {
-            QSqlQuery dup;
-            dup.prepare("SELECT 1 FROM users WHERE account = ? AND user_id != ?;");
-            dup.addBindValue(new_account);
-            dup.addBindValue(me.m_user_id);
-            if (dup.exec() && dup.next())
-            {
-                res.err = QStringLiteral("账号已被占用");
-                account_ok = false;
-            }
+            res.err = QStringLiteral("签名最多 100 个字符");
         }
-
-        if (!account_ok)
+        else if (req->avatar.size() > 512 * 1024)
         {
-            // 错误信息已写入 res.err
+            res.err = QStringLiteral("头像数据过大");
         }
         else
         {
-            QSqlQuery q;
-            q.prepare("UPDATE users SET account = ?, nickname = ?, signature = ?, avatar = ? "
-                      "WHERE user_id = ?;");
-            q.addBindValue(new_account);
-            q.addBindValue(req->nickname.trimmed());
-            q.addBindValue(req->signature);
-            q.addBindValue(req->avatar);
-            q.addBindValue(me.m_user_id);
-
-            if (q.exec())
+            const QString requested_account = req->account.trimmed();
+            const QString new_account = requested_account.isEmpty()
+                                            ? me.m_account
+                                            : requested_account;
+            const AccountRules::CheckResult account_check =
+                AccountRules::checkAccount(new_account);
+            bool account_ok = account_check.ok;
+            if (!account_ok)
             {
-                m_clients[sc].m_account = new_account;
-                m_clients[sc].m_nickname = req->nickname.trimmed();
-                res.ok = true;
-                res.account = new_account;
-                res.nickname = req->nickname.trimmed();
-                res.signature = req->signature;
-                res.avatar = req->avatar;
+                res.err = account_check.error;
             }
-            else
+            else if (new_account != me.m_account)
             {
-                res.err = QStringLiteral("资料保存失败");
+                QSqlQuery dup;
+                dup.prepare("SELECT 1 FROM users WHERE account = ? AND user_id != ?;");
+                dup.addBindValue(new_account);
+                dup.addBindValue(me.m_user_id);
+                if (dup.exec() && dup.next())
+                {
+                    res.err = QStringLiteral("账号已被占用");
+                    account_ok = false;
+                }
+            }
+
+            if (account_ok)
+            {
+                QSqlQuery q;
+                q.prepare("UPDATE users SET account = ?, nickname = ?, signature = ?, avatar = ? "
+                          "WHERE user_id = ?;");
+                q.addBindValue(account_check.value);
+                q.addBindValue(nickname_check.value);
+                q.addBindValue(req->signature);
+                q.addBindValue(req->avatar);
+                q.addBindValue(me.m_user_id);
+
+                if (q.exec())
+                {
+                    m_clients[sc].m_account = account_check.value;
+                    m_clients[sc].m_nickname = nickname_check.value;
+                    res.ok = true;
+                    res.account = account_check.value;
+                    res.nickname = nickname_check.value;
+                    res.signature = req->signature;
+                    res.avatar = req->avatar;
+                }
+                else
+                {
+                    res.err = QStringLiteral("资料保存失败");
+                }
             }
         }
     }

@@ -27,6 +27,7 @@ qt_add_executable(ChatServer
     messagestore.h messagestore.cpp
     ../Common/protocol.h
     ../Common/passwordhash.h
+    ../Common/accountrules.h
     # ---- 逐步添加（服务端路线）----
     # chatserver.h     chatserver.cpp      # Step1: 监听 + accept，每连接一个 socket
     # clientsession.h  clientsession.cpp   # Step2: 每连接会话（粘包切包 + 命令分发）

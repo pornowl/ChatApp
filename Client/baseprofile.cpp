@@ -1,4 +1,5 @@
 #include "baseprofile.h"
+#include "elidedlabel.h"
 #include "theme.h"
 
 #include <QApplication>
@@ -10,19 +11,22 @@ BaseProfile::BaseProfile(QWidget *parent)
     m_avatar = new AvatarButton(this);
     m_avatar->setFixedSize(64, 64);
 
-    QVBoxLayout *info_layout = new QVBoxLayout();
-    info_layout->addLayout(createRow(m_nickname, QStringLiteral("昵称"), 16, "#222222"));
-    info_layout->addLayout(createRow(m_account, QStringLiteral("账号"), 12, "#888888"));
-    info_layout->setSpacing(2);
-    info_layout->setContentsMargins(0, 0, 0, 0);
+    m_info_layout = new QVBoxLayout();
+    m_info_layout->addLayout(createRow(m_nickname, QStringLiteral("昵称"), 16, "#222222"));
+    m_info_layout->addLayout(createRow(m_account, QStringLiteral("账号"), 12, "#888888"));
+    m_info_layout->setSpacing(2);
+    m_info_layout->setContentsMargins(0, 0, 0, 0);
 
-    QHBoxLayout *main_layout = new QHBoxLayout(this);
-    main_layout->addWidget(m_avatar);
-    main_layout->addLayout(info_layout);
-    main_layout->addStretch();
-    main_layout->setAlignment(Qt::AlignCenter);
-    main_layout->setSpacing(15);
-    main_layout->setContentsMargins(15, 15, 15, 15);
+    m_main_layout = new QHBoxLayout(this);
+    m_main_layout->addWidget(m_avatar);
+    m_main_layout->addLayout(m_info_layout);
+    m_main_layout->addStretch();
+    m_main_layout->setAlignment(Qt::AlignCenter);
+    m_main_layout->setSpacing(15);
+    m_main_layout->setContentsMargins(15, 15, 15, 15);
+
+    m_nickname.label->setHoverScrollEnabled(true);
+    applyMetrics();
 
     qApp->installEventFilter(this);
     applyTheme();
@@ -70,6 +74,48 @@ void BaseProfile::setInfo(const QString &avatar, const QString &nickname,
 void BaseProfile::setEditable(bool editable)
 {
     setPermissions(editable, editable, editable);
+}
+
+void BaseProfile::setEditMaxLengths(int nicknameMaxLength, int accountMaxLength)
+{
+    m_nickname.edit->setMaxLength(nicknameMaxLength > 0 ? nicknameMaxLength : 32767);
+    m_account.edit->setMaxLength(accountMaxLength > 0 ? accountMaxLength : 32767);
+}
+
+void BaseProfile::setCompact(bool compact)
+{
+    if (m_compact == compact)
+        return;
+    m_compact = compact;
+    applyMetrics();
+    updateGeometry();
+}
+
+void BaseProfile::applyMetrics()
+{
+    const int avatar_size = m_compact ? 38 : 64;
+    const int margin = m_compact ? 9 : 15;
+    const int spacing = m_compact ? 9 : 15;
+    const int info_spacing = m_compact ? 1 : 2;
+    const int nickname_pixel_size = m_compact ? 10 : 16;
+    const int account_pixel_size = m_compact ? 8 : 12;
+
+    m_avatar->setAvatarSize(avatar_size);
+    m_main_layout->setContentsMargins(margin, margin, margin, margin);
+    m_main_layout->setSpacing(spacing);
+    m_info_layout->setSpacing(info_spacing);
+
+    QFont nickname_font = font();
+    nickname_font.setPixelSize(nickname_pixel_size);
+    m_nickname.label->setFont(nickname_font);
+    m_nickname.edit->setFont(nickname_font);
+    m_nickname.icon->setLabelFont(nickname_font);
+
+    QFont account_font = font();
+    account_font.setPixelSize(account_pixel_size);
+    m_account.label->setFont(account_font);
+    m_account.edit->setFont(account_font);
+    m_account.icon->setLabelFont(account_font);
 }
 
 void BaseProfile::setPermissions(bool avatarEditable, bool nicknameEditable,
@@ -127,9 +173,8 @@ QHBoxLayout *BaseProfile::createRow(EditableRow &row, const QString &text,
     QFont font = this->font();
     font.setPixelSize(pixelSize);
 
-    row.label = new QLabel(text, this);
+    row.label = new ElidedLabel(text, this);
     row.label->setFont(font);
-    row.label->setWordWrap(pixelSize >= 16);
     row.label->setStyleSheet(QString("color: %1;").arg(color));
 
     row.edit = new QLineEdit(text, this);

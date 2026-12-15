@@ -1,7 +1,6 @@
 #include "navicons.h"
 
 #include <QPainter>
-#include <QPainterPath>
 #include <QPixmap>
 #include <cmath>
 
@@ -85,20 +84,5 @@ QIcon NavIcons::settings(const QColor &color, const QColor &selected)
             const QPointF outer(24 + std::cos(a) * 18, 24 + std::sin(a) * 18);
             p.drawLine(inner, outer);
         }
-    });
-}
-
-QIcon NavIcons::system(const QColor &color, const QColor &selected)
-{
-    return makeIcon(color, selected, [](QPainter &p)
-    {
-        QPainterPath path;
-        path.moveTo(15, 34);
-        path.cubicTo(19, 29, 19, 23, 24, 23);
-        path.cubicTo(29, 23, 29, 29, 33, 34);
-        path.closeSubpath();
-        p.drawPath(path);
-        p.drawLine(QPointF(22, 38), QPointF(26, 38));
-        p.drawLine(QPointF(24, 12), QPointF(24, 16));
     });
 }

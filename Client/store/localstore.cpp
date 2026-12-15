@@ -377,21 +377,6 @@ bool LocalStore::initSchema()
             qWarning() << "group_info 添加 avatar 字段失败:" << q.lastError().text();
     }
 
-    const QString systemSql =
-        "CREATE TABLE IF NOT EXISTS system_messages("
-        "id INTEGER PRIMARY KEY AUTOINCREMENT,"
-        "kind TEXT NOT NULL DEFAULT '',"
-        "from_id INTEGER NOT NULL DEFAULT 0,"
-        "title TEXT NOT NULL DEFAULT '',"
-        "body TEXT NOT NULL DEFAULT '',"
-        "ts INTEGER NOT NULL DEFAULT 0,"
-        "is_read INTEGER NOT NULL DEFAULT 0);";
-    if (!q.exec(systemSql))
-    {
-        qCritical() << "创建 system_messages 表失败:" << q.lastError().text();
-        return false;
-    }
-
     const QString memberSql =
         "CREATE TABLE IF NOT EXISTS group_member_profiles("
         "group_id INTEGER NOT NULL,"
@@ -984,89 +969,6 @@ bool LocalStore::updateFriendSettings(qint64 uid, const QString &remark, bool mu
     q.addBindValue(blocked ? 1 : 0);
     q.addBindValue(uid);
     return q.exec();
-}
-
-bool LocalStore::addSystemMessage(const QString &kind, qint64 from_id, const QString &title,
-                                  const QString &body, qint64 ts)
-{
-    if (!m_open)
-        return false;
-
-    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
-    if (!db.isOpen())
-        return false;
-
-    QSqlQuery q(db);
-    q.prepare("INSERT INTO system_messages(kind, from_id, title, body, ts, is_read) "
-              "VALUES (?, ?, ?, ?, ?, 0);");
-    q.addBindValue(kind);
-    q.addBindValue(from_id);
-    q.addBindValue(title);
-    q.addBindValue(body);
-    q.addBindValue(ts > 0 ? ts : QDateTime::currentMSecsSinceEpoch());
-    return q.exec();
-}
-
-QList<LocalSystemMessage> LocalStore::systemMessages(int limit) const
-{
-    QList<LocalSystemMessage> out;
-    if (!m_open)
-        return out;
-
-    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
-    if (!db.isOpen())
-        return out;
-
-    QSqlQuery q(db);
-    q.prepare("SELECT id, kind, from_id, title, body, ts, is_read "
-              "FROM system_messages ORDER BY ts DESC, id DESC LIMIT ?;");
-    q.addBindValue(qMax(1, limit));
-    if (!q.exec())
-        return out;
-
-    while (q.next())
-    {
-        LocalSystemMessage m;
-        m.id = q.value(0).toLongLong();
-        m.kind = q.value(1).toString();
-        m.from_id = q.value(2).toLongLong();
-        m.title = q.value(3).toString();
-        m.body = q.value(4).toString();
-        m.ts = q.value(5).toLongLong();
-        m.read = q.value(6).toInt() != 0;
-        out.append(m);
-    }
-    return out;
-}
-
-bool LocalStore::markSystemRead(qint64 id)
-{
-    if (!m_open || id <= 0)
-        return false;
-    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
-    QSqlQuery q(db);
-    q.prepare("UPDATE system_messages SET is_read = 1 WHERE id = ?;");
-    q.addBindValue(id);
-    return q.exec();
-}
-
-bool LocalStore::markAllSystemRead()
-{
-    if (!m_open)
-        return false;
-    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
-    QSqlQuery q(db);
-    return q.exec("UPDATE system_messages SET is_read = 1;");
-}
-
-int LocalStore::unreadSystemMessageCount() const
-{
-    if (!m_open)
-        return 0;
-    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
-    QSqlQuery q(db);
-    q.prepare("SELECT COUNT(*) FROM system_messages WHERE is_read = 0;");
-    return (q.exec() && q.next()) ? q.value(0).toInt() : 0;
 }
 
 bool LocalStore::upsertGroups(const QList<Protocol::GroupInfo> &groups)

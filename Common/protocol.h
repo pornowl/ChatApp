@@ -63,8 +63,6 @@ inline constexpr const char* BLOCKED   = "blocked";    // 是否拉黑
 inline constexpr const char* TYPING    = "typing";     // 正在输入
 inline constexpr const char* PEER_TYPE = "peer_type";  // 0=好友 1=群
 inline constexpr const char* PEER_ID   = "peer_id";    // 会话 id（好友 uid 或群 id）
-inline constexpr const char* TITLE     = "title";      // 系统通知标题
-inline constexpr const char* BODY      = "body";       // 系统通知正文
 inline constexpr const char* PROFILE   = "profile";    // 用户资料对象
 
 // 群聊相关
@@ -119,7 +117,6 @@ enum class MessageType : quint32
     Profile_updated,            // 服务端 -> 客户端：用户资料已更新
     Presence_update,            // 服务端 -> 客户端：在线状态
     Typing,                     // 双向：正在输入
-    System_notice,              // 服务端 -> 客户端：系统通知
     Operation_result,       // 服务端 -> 客户端：通用操作结果（res/err）
     Group_create,           // 客户端 -> 服务端：建群（只给群名）
     Group_create_result,    // 服务端 -> 客户端：群号
@@ -193,7 +190,6 @@ inline constexpr MessageTypeEntry kMessageTypes[] = {
     {MessageType::Profile_updated, "profile_updated"},
     {MessageType::Presence_update, "presence_update"},
     {MessageType::Typing, "typing"},
-    {MessageType::System_notice, "system_notice"},
     {MessageType::Operation_result, "operation_result"},
     {MessageType::Group_create, "group_create"},
     {MessageType::Group_create_result, "group_create_result"},
@@ -1751,32 +1747,6 @@ struct TypingEvent
         e.peer_id = static_cast<qint64>(obj[Field::PEER_ID].toDouble());
         e.typing = obj[Field::TYPING].toBool();
         return e;
-    }
-};
-
-// 客户端 -> 服务端：退出群聊
-struct SystemNotice
-{
-    QString kind;
-    QString title;
-    QString body;
-
-    QJsonObject toJson() const
-    {
-        QJsonObject obj;
-        obj[Field::KIND] = kind;
-        obj[Field::TITLE] = title;
-        obj[Field::BODY] = body;
-        return obj;
-    }
-
-    static std::optional<SystemNotice> fromJson(const QJsonObject &obj)
-    {
-        SystemNotice n;
-        n.kind = obj[Field::KIND].toString();
-        n.title = obj[Field::TITLE].toString();
-        n.body = obj[Field::BODY].toString();
-        return n;
     }
 };
 

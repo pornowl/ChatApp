@@ -159,8 +159,6 @@ private:
     void refreshFriendBubbles(qint64 uid);
     void updatePresence(qint64 uid, bool online);
     void showTyping(qint64 uid, int peer_type, qint64 peer_id, bool typing);
-    void refreshSystemBadge();
-    void openSystemCenter();
     void applyTheme();
     void applyNavIcons();
     void showChatScrollBar();
@@ -269,8 +267,6 @@ private:
     QHash<qint64, QString> m_group_remarks;       // 群备注（本地）
     QHash<qint64, bool> m_online_by_user;
     QHash<qint64, qint64> m_typing_until;          // uid -> 到期时间
-    QPushButton *m_btn_system = nullptr;
-    QLabel *m_system_badge = nullptr;
     QButtonGroup *m_nav_group = nullptr;
     ContactsPanel *m_contacts_panel = nullptr;
     QWidget *m_quick_add_menu = nullptr;

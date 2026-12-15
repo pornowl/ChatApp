@@ -10,7 +10,6 @@ namespace NavIcons
 QIcon chat(const QColor &color, const QColor &selected = QColor());
 QIcon contacts(const QColor &color, const QColor &selected = QColor());
 QIcon settings(const QColor &color, const QColor &selected = QColor());
-QIcon system(const QColor &color, const QColor &selected = QColor());
 }
 
 #endif // NAVICONS_H

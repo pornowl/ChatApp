@@ -40,7 +40,9 @@ public:
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         document()->setDocumentMargin(8);
-        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+        // 气泡只按正文宽度占位，不要被下方的时间/状态标签拉宽
+        setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+        setContentsMargins(0, 0, 0, 0);
         setMinimumWidth(0);
         setFocusPolicy(Qt::NoFocus);
         viewport()->setStyleSheet(QStringLiteral("background:transparent;"));
@@ -192,7 +194,7 @@ void TextBubble::applyTheme()
     m_name->setStyleSheet(QStringLiteral("color:%1; font-size:11px;")
                               .arg(t.css(t.textSecondary())));
     m_text->setStyleSheet(QStringLiteral(
-        "QTextEdit#labelText { background:%1; border:none; border-radius:8px; color:%2; }")
+        "QTextEdit#labelText { background:%1; border:none; border-radius:8px; color:%2; padding:0px; }")
         .arg(t.css(m_is_self ? t.bubbleSelf() : t.bubbleOther()),
              t.css(t.bubbleText())));
     if (m_file)
@@ -232,6 +234,8 @@ void TextBubble::setMessage(const QString &from, const QString &text,
     m_name->setText(from);
     m_name->setAlignment(is_self ? Qt::AlignRight : Qt::AlignLeft);
     m_time->setAlignment(is_self ? Qt::AlignRight : Qt::AlignLeft);
+    // 气泡正文靠发言者一侧，宽度保持为正文自身宽度；时间/状态标签另占一行。
+    m_col->setAlignment(m_text, is_self ? Qt::AlignRight : Qt::AlignLeft);
 
     if (time.isValid())
     {

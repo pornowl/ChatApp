@@ -41,17 +41,6 @@ struct LocalSearchResult
 };
 
 // 本地的一条会话（用于启动时重建 listChats）
-struct LocalSystemMessage
-{
-    qint64  id = 0;
-    QString kind;          // friend_request / group_request / invite / notice
-    qint64  from_id = 0;
-    QString title;
-    QString body;
-    qint64  ts = 0;
-    bool    read = false;
-};
-
 struct LocalConversation
 {
     int     peer_type = 0;      // 0 = 好友（和 MainWindow::ContactType 对应）
@@ -107,14 +96,6 @@ public:
     bool upsertUserProfiles(const QList<Protocol::FriendInfo> &friends);
     bool userProfile(qint64 uid, Protocol::FriendInfo &out) const;
     bool updateFriendSettings(qint64 uid, const QString &remark, bool muted, bool blocked);
-
-    // 系统消息中心
-    bool addSystemMessage(const QString &kind, qint64 from_id, const QString &title,
-                          const QString &body, qint64 ts);
-    QList<LocalSystemMessage> systemMessages(int limit = 100) const;
-    bool markSystemRead(qint64 id);
-    bool markAllSystemRead();
-    int unreadSystemMessageCount() const;
 
     // 群列表资料：登录后从服务端拉取，供 chatitem/群标题本地渲染
     bool upsertGroups(const QList<Protocol::GroupInfo> &groups);

@@ -529,21 +529,6 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
     ui->stackChat->setCurrentIndex(0);
     m_avatar_by_user.insert(m_my_info.uid, m_my_info.avatar);
 
-    m_btn_system = new QPushButton(QStringLiteral("系统"), this);
-    m_btn_system->setObjectName(QStringLiteral("btnSystem"));
-    m_btn_system->setMinimumSize(64, 40);
-    m_btn_system->setCursor(Qt::PointingHandCursor);
-    connect(m_btn_system, &QPushButton::clicked, this, &MainWindow::openSystemCenter);
-    ui->verticalLayout->insertWidget(3, m_btn_system);
-
-    m_system_badge = new QLabel(m_btn_system);
-    m_system_badge->setAlignment(Qt::AlignCenter);
-    m_system_badge->setFixedSize(16, 16);
-    m_system_badge->setStyleSheet(QStringLiteral(
-        "QLabel { background:#e5484d; color:white; border-radius:8px;"
-        " font-size:9px; font-weight:bold; }"));
-    m_system_badge->hide();
-
     // 导航页按钮：QButtonGroup 负责互斥，ID 直接对应 stackList 的页索引
     m_nav_group = new QButtonGroup(this);
     m_nav_group->setExclusive(true);
@@ -570,7 +555,6 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
             closeGroupDetail();
     });
 
-    refreshSystemBadge();
     applyTheme();
     connect(&AppTheme::instance(), &AppTheme::modeChanged, this, [this](AppTheme::Mode)
     {
@@ -657,7 +641,6 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
         m_store.saveAccountInfo(m_my_info.uid, m_my_info.account,
                                 m_my_info.nickname, m_my_info.avatar, m_my_info.signature);
         rebuildConversationsFromStore();
-        refreshSystemBadge();
     }
 
     m_sc->sendMessage(Protocol::MessageType::Friend_list, {});
@@ -874,17 +857,6 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
         m_pending_requests.insert(push->from_id, *push);
         refreshContactsPanel();
 
-        if (m_store.isOpen())
-        {
-            const QString who = push->from_nickname.isEmpty() ? push->from_account : push->from_nickname;
-            m_store.addSystemMessage(QStringLiteral("friend_request"), push->from_id,
-                                     QStringLiteral("好友申请"),
-                                     QStringLiteral("%1（%2）：%3")
-                                         .arg(who, push->from_account, push->message),
-                                     QDateTime::currentMSecsSinceEpoch());
-            refreshSystemBadge();
-        }
-
         qDebug() << "收到好友申请，来自" << push->from_id << "，共"
                  << m_pending_requests.size() << "条待处理";
         break;
@@ -900,19 +872,6 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
             m_pending_requests.insert(r.from_id, r);
 
         refreshContactsPanel();
-        break;
-    }
-    case Protocol::MessageType::System_notice:
-    {
-        auto notice = Protocol::SystemNotice::fromJson(msg.data);
-        if (!notice)
-            break;
-        if (m_store.isOpen())
-        {
-            m_store.addSystemMessage(notice->kind, 0, notice->title, notice->body,
-                                     QDateTime::currentMSecsSinceEpoch());
-            refreshSystemBadge();
-        }
         break;
     }
     case Protocol::MessageType::Profile_update_result:
@@ -1124,18 +1083,6 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
 
         m_pending_group_requests.insert(groupRequestKey(push->group_id, push->from_id), *push);
         refreshContactsPanel();
-
-        if (m_store.isOpen())
-        {
-            m_store.addSystemMessage(QStringLiteral("group_request"), push->from_id,
-                                     QStringLiteral("群申请"),
-                                     QStringLiteral("%1 申请加入群「%2」：%3")
-                                         .arg(push->from_nickname.isEmpty() ? push->from_account
-                                                                            : push->from_nickname,
-                                              push->group_name, push->message),
-                                     QDateTime::currentMSecsSinceEpoch());
-            refreshSystemBadge();
-        }
 
         qDebug() << "收到群申请: group" << push->group_id << "from" << push->from_id;
         break;
@@ -2929,7 +2876,7 @@ void MainWindow::applyNavIcons()
         .arg(t.css(t.hoverBg()));
 
     const QList<QPushButton *> nav_buttons = {
-        ui->btnChat, ui->btnContacts, ui->btnSettings, m_btn_system
+        ui->btnChat, ui->btnContacts, ui->btnSettings
     };
     for (QPushButton *b : nav_buttons)
     {
@@ -2963,88 +2910,6 @@ void MainWindow::applyNavIcons()
 
     set_nav_icon(ui->btnSettings, NavIcons::settings(color, selected_color));
     ui->btnSettings->setToolTip(QStringLiteral("设置"));
-    set_nav_icon(m_btn_system, NavIcons::system(color, selected_color));
-    refreshSystemBadge();
-}
-
-void MainWindow::refreshSystemBadge()
-{    if (!m_btn_system || !m_store.isOpen())
-        return;
-    const int unread = m_store.unreadSystemMessageCount();
-    m_btn_system->setText(QString());
-    m_btn_system->setToolTip(unread > 0
-                                 ? QStringLiteral("系统消息（%1）").arg(unread)
-                                 : QStringLiteral("系统消息"));
-    if (m_system_badge)
-    {
-        m_system_badge->setText(unread > 99 ? QStringLiteral("99+")
-                                            : QString::number(unread));
-        m_system_badge->setVisible(unread > 0);
-        m_system_badge->move(30, 2);
-        m_system_badge->raise();
-    }
-}
-
-void MainWindow::openSystemCenter()
-{
-    QDialog dlg(this);
-    dlg.setWindowTitle(QStringLiteral("系统消息"));
-    dlg.resize(460, 520);
-
-    auto *layout = new QVBoxLayout(&dlg);
-    auto *list = new QListWidget(&dlg);
-    list->setAlternatingRowColors(true);
-    layout->addWidget(list, 1);
-
-    const QList<LocalSystemMessage> messages = m_store.systemMessages(200);
-    for (const LocalSystemMessage &m : messages)
-    {
-        const QString time = QDateTime::fromMSecsSinceEpoch(m.ts).toString(QStringLiteral("MM-dd HH:mm"));
-        auto *item = new QListWidgetItem(QStringLiteral("[%1] %2\n%3").arg(time, m.title, m.body), list);
-        item->setData(Qt::UserRole, m.id);
-        if (!m.read)
-        {
-            QFont f = item->font();
-            f.setBold(true);
-            item->setFont(f);
-        }
-    }
-    if (messages.isEmpty())
-    {
-        auto *empty = new QListWidgetItem(QStringLiteral("暂无系统消息"), list);
-        empty->setFlags(Qt::NoItemFlags);
-        empty->setForeground(QColor(0x99, 0x99, 0x99));
-    }
-
-    connect(list, &QListWidget::itemClicked, this, [this](QListWidgetItem *item)
-    {
-        const qint64 id = item ? item->data(Qt::UserRole).toLongLong() : 0;
-        if (id > 0)
-        {
-            m_store.markSystemRead(id);
-            item->setFont(font());
-            refreshSystemBadge();
-        }
-    });
-
-    auto *buttons = new QHBoxLayout;
-    auto *mark_all = new QPushButton(QStringLiteral("全部已读"), &dlg);
-    connect(mark_all, &QPushButton::clicked, &dlg, [this, list]()
-    {
-        m_store.markAllSystemRead();
-        for (int i = 0; i < list->count(); ++i)
-            list->item(i)->setFont(font());
-        refreshSystemBadge();
-    });
-    auto *close = new QPushButton(QStringLiteral("关闭"), &dlg);
-    connect(close, &QPushButton::clicked, &dlg, &QDialog::accept);
-    buttons->addWidget(mark_all);
-    buttons->addStretch(1);
-    buttons->addWidget(close);
-    layout->addLayout(buttons);
-
-    dlg.exec();
-    refreshSystemBadge();
 }
 
 void MainWindow::setListColumnWidth(int list_width)

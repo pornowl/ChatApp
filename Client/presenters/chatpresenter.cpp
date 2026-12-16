@@ -1,10 +1,11 @@
-﻿#include "chatpresenter.h"
+#include "chatpresenter.h"
 
 #include <algorithm>
 #include <utility>
 
 ChatPresenter::ChatPresenter(ChatView &view, MessageService &messages, LocalStore &store, qint64 uid)
-    : m_view(view), m_messages(messages), m_store(store), m_uid(uid)
+    : m_view(view), m_messages(messages), m_messageRepo(store.messageRepo),
+      m_conversationRepo(store.conversationRepo), m_uid(uid)
 {
     connect(&messages, &MessageService::received, this, &ChatPresenter::receive);
     connect(&messages, &MessageService::outgoingReady, this,
@@ -34,14 +35,14 @@ void ChatPresenter::open(ContactType type, qint64 id, const QString &title, qint
     m_pending_reads.clear();
 
     QList<LocalMessage> history;
-    if (m_store.isOpen())
+    if (m_messageRepo.isOpen())
     {
-        history = m_store.messages(int(type), id);
+        history = m_messageRepo.messages(int(type), id);
         // 搜索结果可能早于最近一页，仅在需要时重新定位。
         if (focus_local_id > 0 && std::none_of(history.cbegin(), history.cend(),
                 [focus_local_id](const LocalMessage &m) { return m.local_id == focus_local_id; }))
         {
-            auto around = m_store.messagesAround(int(type), id, focus_local_id, 200);
+            auto around = m_messageRepo.messagesAround(int(type), id, focus_local_id, 200);
             if (!around.isEmpty())
                 history = std::move(around);
         }
@@ -76,7 +77,7 @@ void ChatPresenter::resume()
 
 void ChatPresenter::remove(ContactType type, qint64 id)
 {
-    m_store.deleteConversation(int(type), id);
+    m_conversationRepo.deleteConversation(int(type), id);
     m_unread.remove(conversationKey(type, id));
     if (m_type == type && m_peer == id)
     {

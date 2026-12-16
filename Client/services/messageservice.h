@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "messageretrymanager.h"
 #include "../store/localstore.h"
@@ -30,6 +30,8 @@ private:
     void fail(const QString &request, const QString &reason);
 
     const qint64 m_uid;
-    LocalStore &m_store;
+    MessageRepository &m_messageRepo;
+    const FriendRepository &m_friendRepo;
+    const GroupRepository &m_groupRepo;
     MessageRetryManager m_retry;
 };

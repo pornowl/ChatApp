@@ -17,12 +17,23 @@ find_package(Qt6 6.4 COMPONENTS Core Gui Widgets Network Sql REQUIRED)
 
 # 源文件明确列出，不用 GLOB——每次新建文件在这里加一行，
 # CMake 检测到 CMakeLists.txt 变化会自动重新配置，Qt Creator/VSCode 都会刷新
+add_library(ChatStorage STATIC
+    store/localstore.h store/localstore.cpp
+    store/localdatabase.h store/localdatabase.cpp
+    store/localmodels.h store/sqltransaction.h
+    store/messagerepository.h store/messagerepository.cpp
+    store/conversationrepository.h store/conversationrepository.cpp
+    store/friendrepository.h store/friendrepository.cpp
+    store/grouprepository.h store/grouprepository.cpp
+)
+target_include_directories(ChatStorage PUBLIC ${CMAKE_SOURCE_DIR}/Common)
+target_link_libraries(ChatStorage PUBLIC Qt6::Sql)
+
 set(DIRECTORY_SOURCES
     presenters/requestsender.h presenters/contactitems.h
     presenters/contactpresenter.h presenters/contactpresenter.cpp
     presenters/grouppresenter.h presenters/grouppresenter.cpp
     presenters/searchpresenter.h presenters/searchpresenter.cpp
-    store/localstore.h store/localstore.cpp
 )
 
 set(MESSAGE_WIDGET_SOURCES
@@ -82,7 +93,7 @@ target_link_libraries(ChatClient PRIVATE
     Qt6::Gui
     Qt6::Widgets
     Qt6::Network
-    Qt6::Sql
+    ChatStorage
 )
 
 if(WIN32)
@@ -96,13 +107,18 @@ target_include_directories(ChatClient PRIVATE ${CMAKE_SOURCE_DIR}/Common)
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
 
+    add_executable(LocalStoreTest tests/localstoretest.cpp)
+    target_include_directories(LocalStoreTest PRIVATE store)
+    target_link_libraries(LocalStoreTest PRIVATE Qt6::Test ChatStorage)
+    add_test(NAME LocalStoreTest COMMAND LocalStoreTest)
+
     add_library(PresenterTestSupport STATIC
         ${DIRECTORY_SOURCES}
         factories/messagecontent.h factories/messagecontent.cpp
         presenters/loginpresenter.h presenters/loginpresenter.cpp
     )
     target_include_directories(PresenterTestSupport PUBLIC ${CMAKE_SOURCE_DIR}/Common presenters)
-    target_link_libraries(PresenterTestSupport PUBLIC Qt6::Sql)
+    target_link_libraries(PresenterTestSupport PUBLIC ChatStorage)
     foreach(module IN ITEMS Contact Group Search Login)
         string(TOLOWER "${module}" source)
         add_executable(${module}PresenterTest tests/${source}presentertest.cpp)
@@ -136,10 +152,9 @@ if(BUILD_TESTING)
         tests/messageservicetest.cpp
         services/messageservice.h services/messageservice.cpp
         services/messageretrymanager.h services/messageretrymanager.cpp
-        store/localstore.h store/localstore.cpp
     )
     target_include_directories(MessageServiceTest PRIVATE ${CMAKE_SOURCE_DIR}/Common services)
-    target_link_libraries(MessageServiceTest PRIVATE Qt6::Test Qt6::Sql)
+    target_link_libraries(MessageServiceTest PRIVATE Qt6::Test ChatStorage)
     add_test(NAME MessageServiceTest COMMAND MessageServiceTest)
 
     add_executable(ChatPresenterTest
@@ -147,9 +162,8 @@ if(BUILD_TESTING)
         presenters/chatpresenter.h presenters/chatpresenter.cpp
         services/messageservice.h services/messageservice.cpp
         services/messageretrymanager.h services/messageretrymanager.cpp
-        store/localstore.h store/localstore.cpp
     )
     target_include_directories(ChatPresenterTest PRIVATE ${CMAKE_SOURCE_DIR}/Common presenters)
-    target_link_libraries(ChatPresenterTest PRIVATE Qt6::Test Qt6::Sql)
+    target_link_libraries(ChatPresenterTest PRIVATE Qt6::Test ChatStorage)
     add_test(NAME ChatPresenterTest COMMAND ChatPresenterTest)
 endif()

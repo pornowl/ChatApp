@@ -16,11 +16,13 @@ public:
     };
 
     SearchPresenter(const LocalStore &store, const ContactPresenter &contacts, const GroupPresenter &groups)
-        : m_store(store), m_contacts(contacts), m_groups(groups) {}
+        : m_messageRepo(store.messageRepo), m_groupRepo(store.groupRepo),
+          m_contacts(contacts), m_groups(groups) {}
     QList<Result> search(const QString &text) const;
 
 private:
-    const LocalStore &m_store;
+    const MessageRepository &m_messageRepo;
+    const GroupRepository &m_groupRepo;
     const ContactPresenter &m_contacts;
     const GroupPresenter &m_groups;
 };

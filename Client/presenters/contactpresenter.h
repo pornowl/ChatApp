@@ -48,7 +48,7 @@ signals:
     void typing(qint64 uid, int type, qint64 peer, bool active);
 
 private:
-    LocalStore &m_store;
+    FriendRepository &m_friendRepo;
     qint64 m_uid;
     RequestSender m_send;
     QHash<qint64, Protocol::FriendInfo> m_friends;

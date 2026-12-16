@@ -11,7 +11,7 @@ static QString groupRequestKey(qint64 group_id, qint64 from_id)
 }
 
 GroupPresenter::GroupPresenter(LocalStore &store, qint64 uid, RequestSender send)
-    : m_store(store), m_uid(uid), m_send(std::move(send))
+    : m_groupRepo(store.groupRepo), m_uid(uid), m_send(std::move(send))
 {
     m_inviteTimer.setSingleShot(true);
     connect(&m_inviteTimer, &QTimer::timeout, this, [this] {
@@ -75,9 +75,9 @@ void GroupPresenter::requestProfile(qint64 id)
 void GroupPresenter::prepareConversation(qint64 id)
 {
     Protocol::GroupMemberInfo self;
-    if (m_store.groupMemberProfile(id, m_uid, self) && !self.group_nickname.isEmpty())
+    if (m_groupRepo.groupMemberProfile(id, m_uid, self) && !self.group_nickname.isEmpty())
         m_nicknames[id] = self.group_nickname;
-    const int local = m_store.groupProfileVersion(id);
+    const int local = m_groupRepo.groupProfileVersion(id);
     if (local <= 0 || local < info(id).profile_version)
         requestProfile(id);
 }
@@ -130,8 +130,8 @@ void GroupPresenter::removeMember(qint64 id, qint64 member)
 void GroupPresenter::setRemark(qint64 id, const QString &remark)
 {
     m_remarks[id] = remark.trimmed();
-    if (m_store.isOpen())
-        m_store.setGroupRemark(id, m_remarks.value(id));
+    if (m_groupRepo.isOpen())
+        m_groupRepo.setGroupRemark(id, m_remarks.value(id));
     emit infoChanged(id);
     emit changed();
 }
@@ -259,17 +259,17 @@ void GroupPresenter::handleMessage(const Protocol::MessageData &msg)
     case MessageType::Group_list_result:
         if (const auto r = Protocol::GroupListResponse::fromJson(msg.data))
         {
-            if (m_store.isOpen())
-                m_store.upsertGroups(r->groups);
+            if (m_groupRepo.isOpen())
+                m_groupRepo.upsertGroups(r->groups);
             m_order.clear();
             for (const auto &g : r->groups)
             {
                 const auto id = g.group_id;
                 m_order.append(id);
                 m_groups[id] = g;
-                if (m_store.isOpen())
-                    m_remarks[id] = m_store.groupRemark(id);
-                const int local = m_store.groupProfileVersion(id);
+                if (m_groupRepo.isOpen())
+                    m_remarks[id] = m_groupRepo.groupRemark(id);
+                const int local = m_groupRepo.groupProfileVersion(id);
                 if (!m_synced || local <= 0 || local < g.profile_version)
                     requestProfile(id);
             }
@@ -287,10 +287,10 @@ void GroupPresenter::handleMessage(const Protocol::MessageData &msg)
                 return emit status(id, r->err, true);
             m_groups[id] = {id, r->owner_id, r->group_name, r->group_avatar,
                             int(r->members.size()), r->profile_version};
-            if (m_store.isOpen())
+            if (m_groupRepo.isOpen())
             {
-                m_store.replaceGroupProfiles(id, r->profile_version, r->members);
-                m_store.updateGroupInfo(id, r->group_name, r->owner_id, r->members.size(),
+                m_groupRepo.replaceGroupProfiles(id, r->profile_version, r->members);
+                m_groupRepo.updateGroupInfo(id, r->group_name, r->owner_id, r->members.size(),
                                         r->profile_version, r->group_avatar);
             }
             for (const auto &member : r->members)

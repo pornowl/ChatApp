@@ -54,7 +54,7 @@ signals:
 private:
     void forget(qint64 id, bool dissolved);
     void finishInvites();
-    LocalStore &m_store;
+    GroupRepository &m_groupRepo;
     qint64 m_uid;
     RequestSender m_send;
     QList<qint64> m_order;

@@ -23,10 +23,10 @@ QList<SearchPresenter::Result> SearchPresenter::search(const QString &text) cons
 {
     QList<Result> results;
     const QString keyword = text.trimmed();
-    if (keyword.isEmpty() || !m_store.isOpen())
+    if (keyword.isEmpty() || !m_messageRepo.isOpen())
         return results;
 
-    const auto rows = m_store.searchMessages(keyword, 100);
+    const auto rows = m_messageRepo.searchMessages(keyword, 100);
     for (const auto &r : rows)
     {
         const bool group = r.peer_type == int(MessageService::ContactType::Group);
@@ -34,7 +34,7 @@ QList<SearchPresenter::Result> SearchPresenter::search(const QString &text) cons
         if (group)
         {
             Protocol::GroupInfo g;
-            m_store.groupInfo(r.peer_id, g);
+            m_groupRepo.groupInfo(r.peer_id, g);
             item.name = m_groups.displayName(r.peer_id);
             if (item.name.isEmpty())
                 item.name = g.name;

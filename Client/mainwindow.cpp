@@ -605,7 +605,7 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
         qDebug() << "本地消息库不可用，本次会话不保存历史";
     else
     {
-        m_store.saveAccountInfo(m_my_info.uid, m_my_info.account,
+        LocalStore::saveAccountInfo(m_my_info.uid, m_my_info.account,
                                 m_my_info.nickname, m_my_info.avatar, m_my_info.signature);
         rebuildConversationsFromStore();
     }
@@ -617,7 +617,7 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
 
 void MainWindow::rebuildConversationsFromStore()
 {
-    const QList<LocalConversation> convs = m_store.conversations();   // last_time 降序
+    const QList<LocalConversation> convs = m_store.conversationRepo.conversations();   // last_time 降序
 
     for (int i = convs.size() - 1; i >= 0; --i)
     {
@@ -628,13 +628,13 @@ void MainWindow::rebuildConversationsFromStore()
         if (type == ContactType::Group)
         {
             Protocol::GroupInfo g;
-            if (m_store.groupInfo(c.peer_id, g) && !g.name.isEmpty())
+            if (m_store.groupRepo.groupInfo(c.peer_id, g) && !g.name.isEmpty())
                 name = g.name;
         }
         else
         {
             Protocol::FriendInfo p;
-            if (m_store.userProfile(c.peer_id, p))
+            if (m_store.friendRepo.userProfile(c.peer_id, p))
                 name = p.remark.isEmpty()
                            ? (p.nickname.isEmpty() ? p.account : p.nickname)
                            : p.remark;
@@ -816,7 +816,7 @@ void MainWindow::refreshGroupBubbles(qint64 group_id)
                 name = m_my_info.nickname;
             avatar = m_my_info.avatar;
         }
-        else if (m_store.groupMemberProfile(group_id, user_id, profile))
+        else if (m_store.groupRepo.groupMemberProfile(group_id, user_id, profile))
         {
             name = profile.group_nickname.isEmpty() ? profile.nickname : profile.group_nickname;
             if (name.isEmpty())
@@ -838,7 +838,7 @@ void MainWindow::refreshFriendBubbles(qint64 uid)
         return;
 
     Protocol::FriendInfo profile;
-    if (!m_store.userProfile(uid, profile))
+    if (!m_store.friendRepo.userProfile(uid, profile))
         return;
 
     const QString name = profile.nickname.isEmpty() ? profile.account : profile.nickname;
@@ -896,7 +896,7 @@ void MainWindow::updateContactName(ContactType type, qint64 id, const QString &n
     if (name.isEmpty())
         return;
 
-    m_store.upsertConversation(static_cast<int>(type), id, name);
+    m_store.conversationRepo.upsertConversation(static_cast<int>(type), id, name);
 
     const QString key = ChatPresenter::conversationKey(type, id);
     if (QListWidgetItem *conv = m_conversations.value(key, nullptr))
@@ -937,7 +937,7 @@ QListWidgetItem *MainWindow::ensureConversation(ContactType type, qint64 id, con
     if (type == ContactType::Friend)
     {
         Protocol::FriendInfo p;
-        if (m_store.userProfile(id, p))
+        if (m_store.friendRepo.userProfile(id, p))
         {
             display_title = p.remark.isEmpty()
                                 ? (p.nickname.isEmpty() ? p.account : p.nickname)
@@ -948,7 +948,7 @@ QListWidgetItem *MainWindow::ensureConversation(ContactType type, qint64 id, con
     else
     {
         Protocol::GroupInfo g;
-        if (m_store.groupInfo(id, g) && !g.name.isEmpty())
+        if (m_store.groupRepo.groupInfo(id, g) && !g.name.isEmpty())
             display_title = g.name;
         if (!g.avatar.isEmpty())
             avatar_name = g.avatar;
@@ -1048,7 +1048,7 @@ void MainWindow::showConversation(ContactType type, qint64 id, const QString &ti
     if (type == ContactType::Friend)
     {
         Protocol::FriendInfo cached_profile;
-        if (!m_store.userProfile(id, cached_profile))
+        if (!m_store.friendRepo.userProfile(id, cached_profile))
             m_contacts.requestProfile(id);
     }
 
@@ -1072,7 +1072,7 @@ void MainWindow::showConversation(ContactType type, qint64 id, const QString &ti
                     who = m_my_info.nickname;
             }
             else if (m.sender_id > 0
-                     && m_store.groupMemberProfile(id, m.sender_id, profile))
+                     && m_store.groupRepo.groupMemberProfile(id, m.sender_id, profile))
             {
                 who = profile.group_nickname.isEmpty() ? profile.nickname : profile.group_nickname;
                 if (who.isEmpty())
@@ -1081,7 +1081,7 @@ void MainWindow::showConversation(ContactType type, qint64 id, const QString &ti
             }
         }
         else if (!m.is_self && m.sender_id > 0
-                 && m_store.userProfile(m.sender_id, friend_profile))
+                 && m_store.friendRepo.userProfile(m.sender_id, friend_profile))
         {
             who = friend_profile.nickname.isEmpty() ? friend_profile.account
                                                      : friend_profile.nickname;
@@ -1138,11 +1138,11 @@ void MainWindow::showConversation(ContactType type, qint64 id, const QString &ti
             {
                 bubble->setFileDownloaded();
                 if (m_store.isOpen() && (!m.file_downloaded || m.file_path != path))
-                    m_store.markFileDownloaded(fid, path);
+                    m_store.messageRepo.markFileDownloaded(fid, path);
             }
             else if (m.file_downloaded && m_store.isOpen())
             {
-                m_store.clearFileDownloaded(fid);
+                m_store.messageRepo.clearFileDownloaded(fid);
             }
         }
     }
@@ -1452,7 +1452,7 @@ void MainWindow::showTyping(qint64 uid, int peer_type, qint64 peer_id, bool typi
     {
         Protocol::GroupMemberInfo profile;
         QString name = QStringLiteral("有人");
-        if (m_store.groupMemberProfile(peer_id, uid, profile))
+        if (m_store.groupRepo.groupMemberProfile(peer_id, uid, profile))
             name = profile.group_nickname.isEmpty() ? profile.nickname : profile.group_nickname;
         ui->labelChatTitle->setText(QStringLiteral("%1（%2 正在输入...）")
                                         .arg(m_groups.name(peer_id), name));
@@ -2065,7 +2065,7 @@ void MainWindow::setupFileTransfers()
     connect(&m_files, &FileTransferService::fileReady, this,
             [this](const QString &id, const QString &path) {
         if (m_store.isOpen())
-            m_store.markFileDownloaded(id, path);
+            m_store.messageRepo.markFileDownloaded(id, path);
         if (auto *bubble = m_file_bubbles.value(id))
             bubble->setFileDownloaded();
     });

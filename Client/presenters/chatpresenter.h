@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "../services/messageservice.h"
 #include <QSet>
@@ -44,7 +44,8 @@ private:
 
     ChatView &m_view;
     MessageService &m_messages;
-    LocalStore &m_store;
+    const MessageRepository &m_messageRepo;
+    ConversationRepository &m_conversationRepo;
     const qint64 m_uid;
     ContactType m_type = ContactType::Friend;
     qint64 m_peer = 0;

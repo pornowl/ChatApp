@@ -7,7 +7,7 @@
 using Protocol::MessageType;
 
 ContactPresenter::ContactPresenter(LocalStore &store, qint64 uid, RequestSender sender)
-    : m_store(store), m_uid(uid), m_send(std::move(sender)) {}
+    : m_friendRepo(store.friendRepo), m_uid(uid), m_send(std::move(sender)) {}
 
 void ContactPresenter::refresh()
 {
@@ -31,8 +31,8 @@ void ContactPresenter::reply(qint64 from, bool accept)
 Protocol::FriendInfo ContactPresenter::profile(qint64 uid) const
 {
     auto info = m_friends.value(uid);
-    if (!m_friends.contains(uid) && m_store.isOpen())
-        m_store.userProfile(uid, info);
+    if (!m_friends.contains(uid) && m_friendRepo.isOpen())
+        m_friendRepo.userProfile(uid, info);
     info.id = uid;
     if (info.avatar.isEmpty())
         info.avatar = avatar(uid);
@@ -82,8 +82,8 @@ void ContactPresenter::handleMessage(const Protocol::MessageData &msg)
         const auto res = Protocol::FriendListResponse::fromJson(msg.data);
         if (!res)
             break;
-        if (m_store.isOpen())
-            m_store.upsertUserProfiles(res->friends);
+        if (m_friendRepo.isOpen())
+            m_friendRepo.upsertUserProfiles(res->friends);
         const QSet<qint64> previous(m_friend_order.cbegin(), m_friend_order.cend());
         QSet<qint64> added;
         m_friends.clear();
@@ -136,8 +136,8 @@ void ContactPresenter::handleMessage(const Protocol::MessageData &msg)
             if (r->ok)
             {
                 cacheAvatar(m_uid, r->avatar);
-                if (m_store.isOpen())
-                    m_store.saveAccountInfo(m_uid, r->account, r->nickname, r->avatar, r->signature);
+                if (m_friendRepo.isOpen())
+                    LocalStore::saveAccountInfo(m_uid, r->account, r->nickname, r->avatar, r->signature);
             }
             emit selfUpdated(*r);
         }
@@ -152,8 +152,8 @@ void ContactPresenter::handleMessage(const Protocol::MessageData &msg)
             info.signature = p->signature;
             info.avatar = p->avatar;
             cacheAvatar(info.id, info.avatar);
-            if (m_store.isOpen())
-                m_store.upsertUserProfiles({info});
+            if (m_friendRepo.isOpen())
+                m_friendRepo.upsertUserProfiles({info});
             if (m_friends.contains(info.id))
                 m_friends[info.id] = info;
             emit profileReady(info);
@@ -184,8 +184,8 @@ void ContactPresenter::handleMessage(const Protocol::MessageData &msg)
             m_online_by_user[f.id] = f.online;
             cacheAvatar(f.id, f.avatar);
             m_friends.insert(f.id, f);
-            if (m_store.isOpen())
-                m_store.upsertUserProfiles({f});
+            if (m_friendRepo.isOpen())
+                m_friendRepo.upsertUserProfiles({f});
             emit profileReady(f);
             emit changed();
         }
@@ -202,8 +202,8 @@ void ContactPresenter::handleMessage(const Protocol::MessageData &msg)
                     f.muted = r->muted;
                     f.blocked = r->blocked;
                 }
-                if (m_store.isOpen())
-                    m_store.updateFriendSettings(r->uid, r->remark, r->muted, r->blocked);
+                if (m_friendRepo.isOpen())
+                    m_friendRepo.updateFriendSettings(r->uid, r->remark, r->muted, r->blocked);
                 emit changed();
             }
             emit settingsSaved(*r);
@@ -275,7 +275,7 @@ ContactPresenter::Panel ContactPresenter::panel(const GroupPresenter &directory)
         }
 
         Protocol::FriendInfo cached;
-        if (m_store.isOpen() && m_store.userProfile(uid, cached))
+        if (m_friendRepo.isOpen() && m_friendRepo.userProfile(uid, cached))
         {
             if (nickname.isEmpty())
                 nickname = cached.nickname;

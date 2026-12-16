@@ -3,11 +3,11 @@
 #include <QGuiApplication>
 #include <QIcon>
 
-#include "loginwindow.h"
-#include "mainwindow.h"
+#include "ui/windows/loginwindow.h"
+#include "ui/windows/mainwindow.h"
 #include "net/chatclient.h"
 #include "store/localstore.h"
-#include "theme.h"
+#include "ui/common/theme.h"
 
 int main(int argc, char *argv[])
 {

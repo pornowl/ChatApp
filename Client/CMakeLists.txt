@@ -39,53 +39,87 @@ set(DIRECTORY_SOURCES
 set(MESSAGE_WIDGET_SOURCES
     factories/messagecontent.h factories/messagecontent.cpp
     factories/messagewidgetfactory.h factories/messagewidgetfactory.cpp
-    avatar.h avatar.cpp
-    textbubble.h textbubble.cpp textbubble.ui
-    filemessagewidget.h filemessagewidget.cpp
-    theme.h theme.cpp
+    ui/profile/avatar.h ui/profile/avatar.cpp
+    ui/chat/textbubble.h ui/chat/textbubble.cpp ui/chat/textbubble.ui
+    ui/chat/filemessagewidget.h ui/chat/filemessagewidget.cpp
+    ui/common/theme.h ui/common/theme.cpp
     icons/fileicon.h icons/fileicon.cpp
     icons/downloadicon.h icons/downloadicon.cpp
 )
 
-qt_add_executable(ChatClient
+set(DIALOG_SOURCES
+    icons/cameraicon.h icons/cameraicon.cpp
+    icons/editicon.h icons/editicon.cpp
+    ui/common/appdialog.h ui/common/appdialog.cpp
+    ui/common/editablerow.h ui/common/editablerow.cpp
+    ui/common/elidedlabel.h ui/common/elidedlabel.cpp
+    ui/common/windoweffects.h ui/common/windoweffects.cpp
+    ui/common/windowtitlebar.h ui/common/windowtitlebar.cpp
+    ui/dialogs/addfrienddialog.h ui/dialogs/addfrienddialog.cpp
+    ui/dialogs/avatarcropdialog.h ui/dialogs/avatarcropdialog.cpp
+    ui/dialogs/confirmdialog.h ui/dialogs/confirmdialog.cpp
+    ui/dialogs/creategroupdialog.h ui/dialogs/creategroupdialog.cpp
+    ui/dialogs/invitefriendsdialog.h ui/dialogs/invitefriendsdialog.cpp
+    ui/dialogs/memberprofiledialog.h ui/dialogs/memberprofiledialog.cpp
+    ui/profile/avatarbutton.h ui/profile/avatarbutton.cpp
+    ui/profile/avatarpicker.h ui/profile/avatarpicker.cpp
+    ui/profile/baseprofile.h ui/profile/baseprofile.cpp
+    ui/profile/detailscrollarea.h ui/profile/detailscrollarea.cpp
+    ui/profile/frienddetail.h ui/profile/frienddetail.cpp
+    ui/profile/groupdetail.h ui/profile/groupdetail.cpp
+    ui/profile/profilecard.h ui/profile/profilecard.cpp
+)
+
+set(CHAT_COMPONENT_SOURCES
+    icons/navicons.h icons/navicons.cpp
+    ui/chat/chatcomposer.h ui/chat/chatcomposer.cpp
+    ui/chat/chatnavigation.h ui/chat/chatnavigation.cpp
+    ui/chat/conversationlist.h ui/chat/conversationlist.cpp
+    ui/chat/messagetimeline.h ui/chat/messagetimeline.cpp
+    ui/chat/searchpopup.h ui/chat/searchpopup.cpp
+    ui/chat/transientscrollbar.h ui/chat/transientscrollbar.cpp
+    ui/chat/chatitem.h ui/chat/chatitem.cpp ui/chat/chatitem.ui
+)
+
+set(CHAT_PAGE_SOURCES
+    ui/windows/attachmentcontroller.h ui/windows/attachmentcontroller.cpp
+    ui/windows/conversationcontroller.h ui/windows/conversationcontroller.cpp
+    ui/chat/messagerenderer.h ui/chat/messagerenderer.cpp
+    ui/windows/chatpage.h ui/windows/chatpage.cpp
+    ${CHAT_COMPONENT_SOURCES}
     ${MESSAGE_WIDGET_SOURCES}
-    main.cpp
-    loginwindow.h loginwindow.cpp loginwindow.ui
     services/filetransferservice.h services/filetransferservice.cpp
     presenters/chatpresenter.h presenters/chatpresenter.cpp
     services/messageservice.h services/messageservice.cpp
     services/messageretrymanager.h services/messageretrymanager.cpp
-    net/chatclient.h net/chatclient.cpp
     ${DIRECTORY_SOURCES}
-    presenters/loginpresenter.h presenters/loginpresenter.cpp
-    resources.qrc
-    app.rc
-    mainwindow.h mainwindow.cpp mainwindow.ui
     selfinfo.h
-    chatitem.h chatitem.cpp chatitem.ui
-    contactspanel.h contactspanel.cpp
-    elidedlabel.h elidedlabel.cpp
-    groupdetail.h groupdetail.cpp
-    frienddetail.h frienddetail.cpp
-    userprofilepopup.h userprofilepopup.cpp
-    baseprofile.h baseprofile.cpp
-    avatarbutton.h avatarbutton.cpp
-    avatarcropdialog.h avatarcropdialog.cpp
-    windowtitlebar.h windowtitlebar.cpp
-    windoweffects.h windoweffects.cpp
-    icons/cameraicon.h icons/cameraicon.cpp
-    icons/editicon.h icons/editicon.cpp
-    icons/navicons.h icons/navicons.cpp
     icons/plusbutton.h icons/plusbutton.cpp
-    addfrienddialog.h addfrienddialog.cpp
-    creategroupdialog.h creategroupdialog.cpp
-    invitefriendsdialog.h invitefriendsdialog.cpp
-    confirmdialog.h confirmdialog.cpp
-    memberprofiledialog.h memberprofiledialog.cpp
-    detailwindow.h detailwindow.cpp
+    ui/windows/mainwindow.ui
+)
+
+set(MAIN_WINDOW_SOURCES
+    ${CHAT_PAGE_SOURCES}
+    ui/common/framelesswindow.h ui/common/framelesswindow.cpp
+    ui/windows/detailpagecontroller.h ui/windows/detailpagecontroller.cpp
+    ui/chat/connectionstatusbar.h ui/chat/connectionstatusbar.cpp
+    ${DIALOG_SOURCES}
+    net/chatclient.h net/chatclient.cpp
+    resources.qrc
+    ui/windows/mainwindow.h ui/windows/mainwindow.cpp
+    ui/chat/contactspanel.h ui/chat/contactspanel.cpp
+    ui/profile/userprofilepopup.h ui/profile/userprofilepopup.cpp
+    ui/windows/detailwindow.h ui/windows/detailwindow.cpp
     ../Common/passwordhash.h
     ../Common/accountrules.h
     ../Common/group_rules.h
+)
+
+qt_add_executable(ChatClient
+    main.cpp app.rc
+    ui/windows/loginwindow.h ui/windows/loginwindow.cpp ui/windows/loginwindow.ui
+    presenters/loginpresenter.h presenters/loginpresenter.cpp
+    ${MAIN_WINDOW_SOURCES}
 )
 
 target_link_libraries(ChatClient PRIVATE
@@ -102,10 +136,53 @@ endif()
 
 set_target_properties(ChatClient PROPERTIES WIN32_EXECUTABLE TRUE)
 
-target_include_directories(ChatClient PRIVATE ${CMAKE_SOURCE_DIR}/Common)
+target_include_directories(ChatClient PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/Common)
 
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
+
+    function(add_window_test target source)
+        add_executable(${target} ${source} ${ARGN})
+        set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests")
+        target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_link_libraries(${target} PRIVATE Qt6::Test Qt6::Widgets Qt6::Network ChatStorage)
+        if(WIN32)
+            target_link_libraries(${target} PRIVATE dwmapi)
+        endif()
+        add_test(NAME ${target} COMMAND ${target} -platform offscreen)
+    endfunction()
+
+    add_window_test(MainWindowTest tests/mainwindowtest.cpp ${MAIN_WINDOW_SOURCES})
+    add_window_test(ConversationControllerTest tests/conversationcontrollertest.cpp ${MAIN_WINDOW_SOURCES})
+    add_window_test(AttachmentControllerTest tests/attachmentcontrollertest.cpp ${CHAT_PAGE_SOURCES})
+    set_target_properties(AttachmentControllerTest PROPERTIES AUTOUIC_SEARCH_PATHS "${CMAKE_CURRENT_SOURCE_DIR}/ui/windows")
+    add_window_test(ChatPageTest tests/chatpagetest.cpp ${MAIN_WINDOW_SOURCES})
+    add_window_test(MessageRendererTest tests/messagerenderertest.cpp
+        ui/chat/messagerenderer.h ui/chat/messagerenderer.cpp
+        ui/chat/messagetimeline.h ui/chat/messagetimeline.cpp
+        ui/chat/transientscrollbar.h ui/chat/transientscrollbar.cpp
+        ${MESSAGE_WIDGET_SOURCES} ${DIRECTORY_SOURCES})
+    add_window_test(FramelessWindowTest tests/framelesswindowtest.cpp
+        ui/common/framelesswindow.h ui/common/framelesswindow.cpp
+        ui/common/windowtitlebar.h ui/common/windowtitlebar.cpp
+        ui/common/windoweffects.h ui/common/windoweffects.cpp
+        ui/common/theme.h ui/common/theme.cpp
+        ui/chat/connectionstatusbar.h ui/chat/connectionstatusbar.cpp)
+
+    add_executable(UiComponentsTest tests/uicomponentstest.cpp ${DIALOG_SOURCES}
+        net/chatclient.h net/chatclient.cpp
+        ui/profile/avatar.h ui/profile/avatar.cpp
+        ui/common/theme.h ui/common/theme.cpp)
+    target_include_directories(UiComponentsTest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/Common)
+    target_link_libraries(UiComponentsTest PRIVATE Qt6::Test Qt6::Widgets Qt6::Network)
+    if(WIN32)
+        target_link_libraries(UiComponentsTest PRIVATE dwmapi)
+    endif()
+    add_test(NAME UiComponentsTest COMMAND UiComponentsTest -platform offscreen)
+
+    if(WIN32 AND IS_DIRECTORY "$ENV{SystemRoot}/Fonts")
+        set_tests_properties(UiComponentsTest MainWindowTest ChatPageTest FramelessWindowTest MessageRendererTest ConversationControllerTest AttachmentControllerTest PROPERTIES ENVIRONMENT "QT_QPA_FONTDIR=$ENV{SystemRoot}/Fonts")
+    endif()
 
     add_executable(LocalStoreTest tests/localstoretest.cpp)
     target_include_directories(LocalStoreTest PRIVATE store)
@@ -127,7 +204,7 @@ if(BUILD_TESTING)
     endforeach()
 
     add_executable(MessageWidgetFactoryTest tests/messagewidgetfactorytest.cpp ${MESSAGE_WIDGET_SOURCES})
-    target_include_directories(MessageWidgetFactoryTest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_include_directories(MessageWidgetFactoryTest PRIVATE ui/chat ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(MessageWidgetFactoryTest PRIVATE Qt6::Test Qt6::Widgets)
     add_test(NAME MessageWidgetFactoryTest COMMAND MessageWidgetFactoryTest -platform offscreen)
 

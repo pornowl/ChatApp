@@ -1,5 +1,5 @@
 #include "plusbutton.h"
-#include "../theme.h"
+#include "ui/common/theme.h"
 
 #include <QEnterEvent>
 #include <QPainter>

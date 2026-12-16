@@ -1,0 +1,60 @@
+#ifndef LOGINWINDOW_H
+#define LOGINWINDOW_H
+
+#include "ui/common/framelesswindow.h"
+#include <QJsonObject>
+#include <QString>
+
+#include "presenters/loginpresenter.h"
+#include "selfinfo.h"
+#include "net/chatclient.h"
+
+class QLabel;
+
+namespace Ui {
+class LoginWindow;
+}
+
+class LoginWindow : public FramelessWindow
+{
+    Q_OBJECT
+
+public:
+    explicit LoginWindow(ChatClient *chat_client, QWidget *parent = nullptr);
+    ~LoginWindow();
+
+signals:
+    // 登录成功：窗口只负责“报告结果”，主窗口的创建与生命周期交给 main 里的控制器
+    void loginSucceeded(const SelfInfo &info);
+
+private slots:
+    void on_registerPushButton_clicked();
+
+    void on_returnPushButton_clicked();
+
+    void on_registerNewAccPushButton_clicked();
+
+    void on_loginPushButton_clicked();
+
+private:
+    using HintKind = LoginPresenter::HintKind;
+
+    // 表单行内提示：错误红字、成功绿字，都在字段下面，不弹窗
+    void showLoginMessage(const QString &text, bool error);
+    void showRegisterMessage(const QString &text, bool error);
+
+    // 注册页账号栏：失焦时查一次账号是否已存在
+    void checkAccountAvailability();
+    void showAccountMessage(const QString &text, HintKind kind);
+
+private:
+    Ui::LoginWindow *ui;
+    LoginPresenter m_login;
+
+    QLabel *m_login_message = nullptr;
+    QLabel *m_register_message = nullptr;
+    QLabel *m_account_message = nullptr;
+
+};
+
+#endif // LOGINWINDOW_H

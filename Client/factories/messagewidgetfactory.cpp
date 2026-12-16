@@ -1,5 +1,5 @@
 #include "messagewidgetfactory.h"
-#include "../textbubble.h"
+#include "ui/chat/textbubble.h"
 
 namespace MessageWidgetFactory {
 TextBubble *create(const QString &body, int kind, const Options &options, QWidget *parent)

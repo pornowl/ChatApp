@@ -7,36 +7,10 @@
 #include <QString>
 
 #include "protocol.h"
+#include "presenters/contactitems.h"
 
 class CollapsibleSection;
 class QVBoxLayout;
-
-struct ContactGroupItem
-{
-    qint64 id = 0;
-    QString name;       // 备注名优先
-    QString avatar;
-};
-
-struct ContactFriendRequestItem
-{
-    qint64 from_id = 0;
-    QString account;
-    QString nickname;
-    QString message;
-    QString avatar;
-};
-
-struct ContactGroupRequestItem
-{
-    qint64 group_id = 0;
-    qint64 from_id = 0;
-    QString group_name;
-    QString account;
-    QString nickname;
-    QString message;
-    QString avatar;
-};
 
 // 通信录：申请列表（好友申请 / 入群申请）、群聊、我的好友三个折叠区。
 class ContactsPanel : public QScrollArea

@@ -23,9 +23,13 @@ public:
     explicit TextBubble(QWidget *parent = nullptr);
     ~TextBubble();
 
-    void setMessage(const QString &from, const QString &text,
-                    const QDateTime &time, bool is_self, int max_bubble_width = 280,
-                    int kind = 0);
+    void setHeader(const QString &from, const QDateTime &time, bool is_self);
+    void setText(const QString &text, int maxw);
+    void showImage(const QString &base64, int maxw);
+    void setAttachment(const QString &id, const QString &name, qint64 size,
+                       bool preview_image, int maxw);
+    bool isImageAttachment() const { return m_previewImage; }
+    QString fileName() const { return m_fileName; }
 
     // 搜索跳转命中后短暂高亮气泡，提示目标位置
     void flashHighlight();
@@ -56,8 +60,6 @@ signals:
 private:
     void refreshTimeLabel();
     void applyTheme();
-    // kind=1：text 是 base64 图片，解码后按比例显示
-    void showImage(const QString &base64, int maxw);
     // 点图片：弹窗看大图
     void showFullImage();
 
@@ -73,6 +75,7 @@ private:
     FileMessageWidget *m_file = nullptr;
     QString m_fileId;
     QString m_fileName;
+    bool m_previewImage = false;
     QLabel *m_time = nullptr;
     QImage m_fullImage;      // 原图，点开看大图用
     QHBoxLayout *m_row = nullptr;

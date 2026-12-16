@@ -13,8 +13,6 @@
 #include <QMouseEvent>
 #include <QKeyEvent>
 #include <QVBoxLayout>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QResizeEvent>
 #include <QTextDocument>
 #include <QTextEdit>
@@ -156,7 +154,7 @@ TextBubble::TextBubble(QWidget *parent)
         emit fileClicked(m_fileId, m_fileName);
     });
 
-    // 时间：之前在 setMessage() 里直接用了，但从来没 new 过，一调用就是空指针崩溃
+    // 时间：之前在 setHeader() 里直接用了，但从来没 new 过，一调用就是空指针崩溃
     m_time = new QLabel(this);
     m_time->setObjectName(QStringLiteral("labelTime"));
     m_time->setStyleSheet("color:#9aa0a6; font-size:11px;");
@@ -204,33 +202,27 @@ void TextBubble::applyTheme()
                               .arg(t.css(t.mutedText())));
 }
 
-void TextBubble::setMessage(const QString &from, const QString &text,
-                            const QDateTime &time, bool is_self, int maxw, int kind)
+void TextBubble::setText(const QString &text, int maxw)
+{
+    m_text->setPlainText(text);
+    setMaxContentWidth(maxw);
+}
+
+void TextBubble::setAttachment(const QString &id, const QString &name, qint64 size,
+                               bool preview_image, int maxw)
+{
+    m_text->hide();
+    m_fileId = id;
+    m_fileName = name;
+    m_previewImage = preview_image;
+    m_file->setFile(id, name, size, m_is_self);
+    m_file->setVisible(true);
+    setMaxContentWidth(maxw);
+}
+
+void TextBubble::setHeader(const QString &from, const QDateTime &time, bool is_self)
 {
     m_is_self = is_self;
-    if (kind == 2)
-    {
-        m_text->setVisible(false);
-
-        const QJsonObject meta = QJsonDocument::fromJson(text.toUtf8()).object();
-        m_fileId = meta.value(QStringLiteral("id")).toString();
-        m_fileName = meta.value(QStringLiteral("name")).toString();
-
-        const qint64 size = static_cast<qint64>(meta.value(QStringLiteral("size")).toDouble());
-        m_file->setFile(m_fileId, m_fileName, size, is_self);
-        m_file->setVisible(true);
-        setMaxContentWidth(maxw);
-    }
-    else if (kind == 1)
-    {
-        showImage(text, maxw);
-    }
-    else
-    {
-        m_text->setPlainText(text);
-        setMaxContentWidth(maxw);      // 关键：不设的话长文本会把滚动区撑宽
-    }
-
     m_name->setText(from);
     m_name->setAlignment(is_self ? Qt::AlignRight : Qt::AlignLeft);
     m_time->setAlignment(is_self ? Qt::AlignRight : Qt::AlignLeft);

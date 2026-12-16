@@ -1,7 +1,6 @@
 #include "loginwindow.h"
 #include "ui_loginwindow.h"
 #include "accountrules.h"
-#include "passwordhash.h"
 #include "windowtitlebar.h"
 #include "theme.h"
 #include "windoweffects.h"
@@ -16,7 +15,10 @@
 
 LoginWindow::LoginWindow(ChatClient *sc, QWidget *parent)
     : QWidget(parent)
-    , ui(new Ui::LoginWindow), m_sc(sc)
+    , ui(new Ui::LoginWindow)
+    , m_login([sc](Protocol::MessageType type, const QJsonObject &data) {
+        return sc->sendMessage(type, data);
+    })
 {
     ui->setupUi(this);
     ui->stackedWidget->setCurrentIndex(0);
@@ -96,9 +98,7 @@ LoginWindow::LoginWindow(ChatClient *sc, QWidget *parent)
             [this]() { showLoginMessage(QString(), false); });
     connect(ui->newAccLineEdit, &QLineEdit::textEdited, this, [this]()
     {
-        m_account_exists = false;
-        m_last_checked_account.clear();
-        showAccountMessage(QString(), HintKind::Info);
+        m_login.resetCheck();
         showRegisterMessage(QString(), false);
     });
     connect(ui->newPasswdLineEdit, &QLineEdit::textEdited, this,
@@ -122,8 +122,39 @@ LoginWindow::LoginWindow(ChatClient *sc, QWidget *parent)
     connect(ui->newNameLineEdit, &QLineEdit::returnPressed,
             this, &LoginWindow::on_registerNewAccPushButton_clicked);
 
-    connect(m_sc, &ChatClient::messageReceived, this, &LoginWindow::onMessageReceived);
-    connect(m_sc, &ChatClient::connectionError, this, [this](const QString &message)
+    connect(sc, &ChatClient::messageReceived, &m_login, &LoginPresenter::handleMessage);
+    connect(&m_login, &LoginPresenter::loginHint, this, &LoginWindow::showLoginMessage);
+    connect(&m_login, &LoginPresenter::registerHint, this, &LoginWindow::showRegisterMessage);
+    connect(&m_login, &LoginPresenter::accountHint, this, &LoginWindow::showAccountMessage);
+    connect(&m_login, &LoginPresenter::focus, this, [this](LoginPresenter::Field field) {
+        using Field = LoginPresenter::Field;
+        QLineEdit *edit = nullptr;
+        switch (field)
+        {
+        case Field::Account: edit = ui->accountLineEdit; break;
+        case Field::Password: edit = ui->passwdLineEdit; break;
+        case Field::NewAccount: edit = ui->newAccLineEdit; break;
+        case Field::NewPassword: edit = ui->newPasswdLineEdit; break;
+        case Field::Nickname: edit = ui->newNameLineEdit; break;
+        case Field::None: return;
+        }
+        edit->setFocus();
+        edit->selectAll();
+    });
+    connect(&m_login, &LoginPresenter::registered, this, [this](const QString &account) {
+        on_returnPushButton_clicked();
+        ui->accountLineEdit->setText(account);
+        ui->passwdLineEdit->clear();
+        showLoginMessage(tr("注册成功，请用新账号登录"), false);
+        ui->passwdLineEdit->setFocus();
+    });
+    connect(&m_login, &LoginPresenter::authenticated, this,
+            [this, sc](const SelfInfo &info, const QString &token) {
+        sc->setSession(info.account, token);
+        emit loginSucceeded(info);
+        close();
+    });
+    connect(sc, &ChatClient::connectionError, this, [this](const QString &message)
     {
         showLoginMessage(message, true);
     });
@@ -131,7 +162,7 @@ LoginWindow::LoginWindow(ChatClient *sc, QWidget *parent)
     ui->accountLineEdit->setFocus();
 
     // 所有信号接好后再发起 TLS 连接，避免握手错误时 UI 还没准备好
-    m_sc->connectToServer();
+    sc->connectToServer();
 }
 
 LoginWindow::~LoginWindow()
@@ -209,153 +240,14 @@ void LoginWindow::showAccountMessage(const QString &text, HintKind kind)
 
 void LoginWindow::checkAccountAvailability()
 {
-    const QString account = ui->newAccLineEdit->text().trimmed();
-
-    if (account.isEmpty())
-    {
-        m_account_exists = false;
-        m_last_checked_account.clear();
-        showAccountMessage(QString(), HintKind::Info);
-        return;
-    }
-
-    // 同一个账号已经查过（比如只是切换了焦点）就不重复发请求
-    if (account == m_last_checked_account)
-        return;
-
-    m_account_exists = false;
-    m_last_checked_account = account;
-    showAccountMessage(QStringLiteral("正在检查账号…"), HintKind::Info);
-
-    Protocol::AccountCheckRequest req{account};
-    if (m_sc->sendMessage(Protocol::MessageType::Account_check, req.toJson()).isEmpty())
-    {
-        m_last_checked_account.clear();
-        showAccountMessage(QStringLiteral("未连接服务器，暂时无法检查账号"), HintKind::Info);
-    }
+    m_login.checkAccount(ui->newAccLineEdit->text());
 }
-
-void LoginWindow::onMessageReceived(const Protocol::MessageData &msg)
-{
-    switch (msg.type)
-    {
-    case Protocol::MessageType::Account_check_result:
-    {
-        auto res = Protocol::AccountCheckResult::fromJson(msg.data);
-        if (!res)
-            break;
-
-        // 用户已经继续修改了账号：旧请求的结果直接丢弃
-        if (res->account != ui->newAccLineEdit->text().trimmed())
-            break;
-
-        if (!res->ok)
-        {
-            m_last_checked_account.clear();
-            showAccountMessage(QStringLiteral("暂时无法检查账号，请稍后重试"), HintKind::Info);
-            break;
-        }
-
-        m_account_exists = res->exists;
-        showAccountMessage(res->exists ? QStringLiteral("账号已存在")
-                                       : QStringLiteral("账号可用"),
-                           res->exists ? HintKind::Error : HintKind::Success);
-        break;
-    }
-    case Protocol::MessageType::Register:
-    {
-        auto res = Protocol::RegisterResponse::fromJson(msg.data);
-        if (!res)
-        {
-            showRegisterMessage(QStringLiteral("服务端返回异常，请稍后重试"), true);
-            break;
-        }
-
-        if (!res->ok)
-        {
-            const QString err = res->err.isEmpty() ? QStringLiteral("注册失败，请稍后重试")
-                                                   : res->err;
-
-            if (err.contains(QStringLiteral("账号已存在")))
-            {
-                // 账号问题只显示在账号栏下面
-                m_account_exists = true;
-                m_last_checked_account = ui->newAccLineEdit->text().trimmed();
-                showAccountMessage(err, HintKind::Error);
-                ui->newAccLineEdit->setFocus();
-                ui->newAccLineEdit->selectAll();
-            }
-            else
-            {
-                showRegisterMessage(err, true);
-            }
-            break;
-        }
-
-        // 注册成功：回到登录页，账号预填好，给一条绿色行内提示
-        const QString account = ui->newAccLineEdit->text().trimmed();
-        ui->newAccLineEdit->clear();
-        ui->newPasswdLineEdit->clear();
-        ui->newNameLineEdit->clear();
-
-        m_account_exists = false;
-        m_last_checked_account.clear();
-        showAccountMessage(QString(), HintKind::Info);
-        showRegisterMessage(QString(), false);
-
-        ui->stackedWidget->setCurrentIndex(0);
-        ui->accountLineEdit->setText(account);
-        ui->passwdLineEdit->clear();
-        showLoginMessage(QStringLiteral("注册成功，请用新账号登录"), false);
-        ui->passwdLineEdit->setFocus();
-        break;
-    }
-    case Protocol::MessageType::Login:
-    {
-        auto res = Protocol::LoginResponse::fromJson(msg.data);
-        if (!res)
-        {
-            showLoginMessage(QStringLiteral("服务端返回异常，请稍后重试"), true);
-            break;
-        }
-
-        if (res->ok)
-        {
-            // 保存 token 供断线重连；密码本身不留在客户端
-            m_sc->setSession(ui->accountLineEdit->text().trimmed(), res->token);
-
-            // 只报告“登录成功”，主窗口由 main 里的控制器创建
-            SelfInfo self_info;
-            self_info.uid      = res->uid;
-            self_info.account  = ui->accountLineEdit->text().trimmed();
-            self_info.nickname = res->nickname;
-            self_info.avatar   = res->avatar;
-            self_info.signature = res->signature;
-
-            emit loginSucceeded(self_info);
-            this->close();   // 配合 WA_DeleteOnClose 走 deleteLater，不在槽函数里销毁自己
-            break;
-        }
-
-        // 账号或密码错误：显示在登录表单下面，选中密码方便直接重输
-        showLoginMessage(res->err.isEmpty() ? QStringLiteral("账号或密码错误") : res->err, true);
-        ui->passwdLineEdit->setFocus();
-        ui->passwdLineEdit->selectAll();
-        break;
-    }
-    default:
-        break;   // 登录窗口只关心这两类，其他消息安静忽略
-    }
-}
-
 
 void LoginWindow::on_registerPushButton_clicked()
 {
     showLoginMessage(QString(), false);
     showRegisterMessage(QString(), false);
-    m_account_exists = false;
-    m_last_checked_account.clear();
-    showAccountMessage(QString(), HintKind::Info);
+    m_login.resetCheck();
     ui->stackedWidget->setCurrentIndex(1);
     ui->newAccLineEdit->setFocus();
 }
@@ -367,77 +259,18 @@ void LoginWindow::on_returnPushButton_clicked()
     ui->newPasswdLineEdit->clear();
     ui->newNameLineEdit->clear();
     showRegisterMessage(QString(), false);
-    m_account_exists = false;
-    m_last_checked_account.clear();
-    showAccountMessage(QString(), HintKind::Info);
+    m_login.resetCheck();
     ui->stackedWidget->setCurrentIndex(0);
     ui->accountLineEdit->setFocus();
 }
 
 void LoginWindow::on_registerNewAccPushButton_clicked()
 {
-    const QString account = ui->newAccLineEdit->text().trimmed();
-    const QString passwd  = ui->newPasswdLineEdit->text();
-    const QString name    = ui->newNameLineEdit->text().trimmed();
-
-    if (account.isEmpty())
-    {
-        showRegisterMessage(QStringLiteral("请输入账号"), true);
-        ui->newAccLineEdit->setFocus();
-        return;
-    }
-    if (passwd.isEmpty())
-    {
-        showRegisterMessage(QStringLiteral("请输入密码"), true);
-        ui->newPasswdLineEdit->setFocus();
-        return;
-    }
-    if (name.isEmpty())
-    {
-        showRegisterMessage(QStringLiteral("请输入昵称"), true);
-        ui->newNameLineEdit->setFocus();
-        return;
-    }
-
-    // 失焦查重已经确认账号被占用：不用再发注册请求
-    if (m_account_exists)
-    {
-        showAccountMessage(QStringLiteral("账号已存在"), HintKind::Error);
-        ui->newAccLineEdit->setFocus();
-        ui->newAccLineEdit->selectAll();
-        return;
-    }
-
-    showRegisterMessage(QString(), false);
-
-    // 密码在这里先做 SHA-256，网络上传的不是明文；服务端再加盐 PBKDF2 存储
-    Protocol::RegisterRequest req{account, PasswordHash::clientHash(passwd), name};
-    if (m_sc->sendMessage(Protocol::MessageType::Register, req.toJson()).isEmpty())
-        showRegisterMessage(QStringLiteral("未连接服务器，请稍后重试"), true);
+    m_login.registerAccount(ui->newAccLineEdit->text(), ui->newPasswdLineEdit->text(),
+                            ui->newNameLineEdit->text());
 }
 
 void LoginWindow::on_loginPushButton_clicked()
 {
-    const QString account = ui->accountLineEdit->text().trimmed();
-    const QString passwd  = ui->passwdLineEdit->text();
-
-    if (account.isEmpty())
-    {
-        showLoginMessage(QStringLiteral("请输入账号"), true);
-        ui->accountLineEdit->setFocus();
-        return;
-    }
-    if (passwd.isEmpty())
-    {
-        showLoginMessage(QStringLiteral("请输入密码"), true);
-        ui->passwdLineEdit->setFocus();
-        return;
-    }
-
-    showLoginMessage(QString(), false);
-
-    // 只把密码的 SHA-256 发出去，登录请求里没有明文
-    Protocol::LoginRequest req{account, PasswordHash::clientHash(passwd)};
-    if (m_sc->sendMessage(Protocol::MessageType::Login, req.toJson()).isEmpty())
-        showLoginMessage(QStringLiteral("未连接服务器，请稍后重试"), true);
+    m_login.login(ui->accountLineEdit->text(), ui->passwdLineEdit->text());
 }

@@ -17,12 +17,36 @@ find_package(Qt6 6.4 COMPONENTS Core Gui Widgets Network Sql REQUIRED)
 
 # 源文件明确列出，不用 GLOB——每次新建文件在这里加一行，
 # CMake 检测到 CMakeLists.txt 变化会自动重新配置，Qt Creator/VSCode 都会刷新
+set(DIRECTORY_SOURCES
+    presenters/requestsender.h presenters/contactitems.h
+    presenters/contactpresenter.h presenters/contactpresenter.cpp
+    presenters/grouppresenter.h presenters/grouppresenter.cpp
+    presenters/searchpresenter.h presenters/searchpresenter.cpp
+    store/localstore.h store/localstore.cpp
+)
+
+set(MESSAGE_WIDGET_SOURCES
+    factories/messagecontent.h factories/messagecontent.cpp
+    factories/messagewidgetfactory.h factories/messagewidgetfactory.cpp
+    avatar.h avatar.cpp
+    textbubble.h textbubble.cpp textbubble.ui
+    filemessagewidget.h filemessagewidget.cpp
+    theme.h theme.cpp
+    icons/fileicon.h icons/fileicon.cpp
+    icons/downloadicon.h icons/downloadicon.cpp
+)
+
 qt_add_executable(ChatClient
+    ${MESSAGE_WIDGET_SOURCES}
     main.cpp
     loginwindow.h loginwindow.cpp loginwindow.ui
+    services/filetransferservice.h services/filetransferservice.cpp
+    presenters/chatpresenter.h presenters/chatpresenter.cpp
+    services/messageservice.h services/messageservice.cpp
+    services/messageretrymanager.h services/messageretrymanager.cpp
     net/chatclient.h net/chatclient.cpp
-    store/localstore.h store/localstore.cpp
-    avatar.h avatar.cpp
+    ${DIRECTORY_SOURCES}
+    presenters/loginpresenter.h presenters/loginpresenter.cpp
     resources.qrc
     app.rc
     mainwindow.h mainwindow.cpp mainwindow.ui
@@ -30,8 +54,6 @@ qt_add_executable(ChatClient
     chatitem.h chatitem.cpp chatitem.ui
     contactspanel.h contactspanel.cpp
     elidedlabel.h elidedlabel.cpp
-    textbubble.h textbubble.cpp textbubble.ui
-    filemessagewidget.h filemessagewidget.cpp
     groupdetail.h groupdetail.cpp
     frienddetail.h frienddetail.cpp
     userprofilepopup.h userprofilepopup.cpp
@@ -39,7 +61,6 @@ qt_add_executable(ChatClient
     avatarbutton.h avatarbutton.cpp
     avatarcropdialog.h avatarcropdialog.cpp
     windowtitlebar.h windowtitlebar.cpp
-    theme.h theme.cpp
     windoweffects.h windoweffects.cpp
     icons/cameraicon.h icons/cameraicon.cpp
     icons/editicon.h icons/editicon.cpp
@@ -54,8 +75,6 @@ qt_add_executable(ChatClient
     ../Common/passwordhash.h
     ../Common/accountrules.h
     ../Common/group_rules.h
-    icons/fileicon.h icons/fileicon.cpp
-    icons/downloadicon.h icons/downloadicon.cpp
 )
 
 target_link_libraries(ChatClient PRIVATE
@@ -73,3 +92,64 @@ endif()
 set_target_properties(ChatClient PROPERTIES WIN32_EXECUTABLE TRUE)
 
 target_include_directories(ChatClient PRIVATE ${CMAKE_SOURCE_DIR}/Common)
+
+if(BUILD_TESTING)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+
+    add_library(PresenterTestSupport STATIC
+        ${DIRECTORY_SOURCES}
+        factories/messagecontent.h factories/messagecontent.cpp
+        presenters/loginpresenter.h presenters/loginpresenter.cpp
+    )
+    target_include_directories(PresenterTestSupport PUBLIC ${CMAKE_SOURCE_DIR}/Common presenters)
+    target_link_libraries(PresenterTestSupport PUBLIC Qt6::Sql)
+    foreach(module IN ITEMS Contact Group Search Login)
+        string(TOLOWER "${module}" source)
+        add_executable(${module}PresenterTest tests/${source}presentertest.cpp)
+        target_link_libraries(${module}PresenterTest PRIVATE Qt6::Test PresenterTestSupport)
+        add_test(NAME ${module}PresenterTest COMMAND ${module}PresenterTest)
+    endforeach()
+
+    add_executable(MessageWidgetFactoryTest tests/messagewidgetfactorytest.cpp ${MESSAGE_WIDGET_SOURCES})
+    target_include_directories(MessageWidgetFactoryTest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(MessageWidgetFactoryTest PRIVATE Qt6::Test Qt6::Widgets)
+    add_test(NAME MessageWidgetFactoryTest COMMAND MessageWidgetFactoryTest -platform offscreen)
+
+
+    add_executable(MessageRetryTest
+        tests/messageretrytest.cpp
+        services/messageretrymanager.h services/messageretrymanager.cpp
+    )
+    target_include_directories(MessageRetryTest PRIVATE ${CMAKE_SOURCE_DIR}/Common services)
+    target_link_libraries(MessageRetryTest PRIVATE Qt6::Test)
+    add_test(NAME MessageRetryTest COMMAND MessageRetryTest)
+
+    add_executable(FileTransferTest
+        tests/filetransfertest.cpp
+        services/filetransferservice.h services/filetransferservice.cpp
+    )
+    target_include_directories(FileTransferTest PRIVATE ${CMAKE_SOURCE_DIR}/Common services)
+    target_link_libraries(FileTransferTest PRIVATE Qt6::Test)
+    add_test(NAME FileTransferTest COMMAND FileTransferTest)
+
+    add_executable(MessageServiceTest
+        tests/messageservicetest.cpp
+        services/messageservice.h services/messageservice.cpp
+        services/messageretrymanager.h services/messageretrymanager.cpp
+        store/localstore.h store/localstore.cpp
+    )
+    target_include_directories(MessageServiceTest PRIVATE ${CMAKE_SOURCE_DIR}/Common services)
+    target_link_libraries(MessageServiceTest PRIVATE Qt6::Test Qt6::Sql)
+    add_test(NAME MessageServiceTest COMMAND MessageServiceTest)
+
+    add_executable(ChatPresenterTest
+        tests/chatpresentertest.cpp
+        presenters/chatpresenter.h presenters/chatpresenter.cpp
+        services/messageservice.h services/messageservice.cpp
+        services/messageretrymanager.h services/messageretrymanager.cpp
+        store/localstore.h store/localstore.cpp
+    )
+    target_include_directories(ChatPresenterTest PRIVATE ${CMAKE_SOURCE_DIR}/Common presenters)
+    target_link_libraries(ChatPresenterTest PRIVATE Qt6::Test Qt6::Sql)
+    add_test(NAME ChatPresenterTest COMMAND ChatPresenterTest)
+endif()

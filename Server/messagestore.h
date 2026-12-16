@@ -39,6 +39,7 @@ public:
 
     // 更新消息状态：1=已发送 2=已送达 3=已读
     static bool markState(qint64 msg_id, int state);
+    static qint64 senderId(qint64 messageId);
 };
 
 #endif // MESSAGESTORE_H

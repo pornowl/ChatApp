@@ -1,5 +1,6 @@
 // 认证：注册、登录、账号检查、PBKDF2 线程池。
-#include "chatserver.h"
+#include "authservice.h"
+#include "repositories/userrepository.h"
 #include "logger.h"
 #include "servermetrics.h"
 #include "tokens.h"
@@ -9,6 +10,33 @@
 #include <QPasswordDigestor>
 #include <QRandomGenerator>
 #include <QStringList>
+
+AuthService::AuthService(SessionGateway &gateway) : m_gateway(gateway)
+{
+    m_auth_pool.setMaxThreadCount(qMax(2, QThread::idealThreadCount() / 2));
+    auto env_int = [](const char *name, int fallback, int min_value, int max_value)
+    {
+        bool ok = false;
+        const int value = qEnvironmentVariableIntValue(name, &ok);
+        return ok ? qBound(min_value, value, max_value) : fallback;
+    };
+
+    m_auth_queue_max = env_int("MYCHAT_AUTH_QUEUE_MAX", 64, 1, 10000);
+    m_auth_account_limit = env_int("MYCHAT_AUTH_ACCOUNT_LIMIT", 5, 1, 1000);
+    m_auth_ip_limit = env_int("MYCHAT_AUTH_IP_LIMIT", 60, 1, 100000);
+    m_auth_window_sec = env_int("MYCHAT_AUTH_WINDOW_SEC", 60, 1, 3600);
+
+    LOG_INFO() << "limits: auth_queue=" << m_auth_queue_max
+               << "account_limit=" << m_auth_account_limit
+               << "ip_limit=" << m_auth_ip_limit
+               << "window=" << m_auth_window_sec << "s";
+}
+
+AuthService::~AuthService()
+{
+    m_auth_pool.clear();
+    m_auth_pool.waitForDone();
+}
 
 // 注册时随机挑一个初始头像。名字要和客户端 qrc 里的文件名一致。
 static const QStringList kAvatarPool = []()
@@ -63,14 +91,13 @@ bool constantTimeEquals(const QString &a, const QString &b)
 }
 }
 
-
 // 账号注册
-QString ChatServer::clientIp(QTcpSocket *sc) const
+QString AuthService::clientIp(QTcpSocket *sc) const
 {
     return sc ? sc->peerAddress().toString() : QStringLiteral("unknown");
 }
 
-bool ChatServer::allowAuthAttempt(QTcpSocket *sc, const QString &account,
+bool AuthService::allowAuthAttempt(QTcpSocket *sc, const QString &account,
                                   bool check_account, QString &err)
 {
     const QString ip = clientIp(sc);
@@ -106,7 +133,7 @@ bool ChatServer::allowAuthAttempt(QTcpSocket *sc, const QString &account,
     return true;
 }
 
-void ChatServer::handleRegisterMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
+void AuthService::handleRegisterMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
 {
     auto req = Protocol::RegisterRequest::fromJson(msg.data);
     const QString request_id = msg.request_id;
@@ -120,7 +147,7 @@ void ChatServer::handleRegisterMsg(QTcpSocket *sc, const Protocol::MessageData &
         return;
     }
 
-    ClientInfo &client = m_clients[sc];
+    ClientInfo &client = m_gateway.session(sc);
     if (client.m_auth_pending)
     {
         res.ok = false;
@@ -179,17 +206,15 @@ void ChatServer::handleRegisterMsg(QTcpSocket *sc, const Protocol::MessageData &
     // 先查重：重复账号直接返回，不用白算一次 120k PBKDF2
     SqlScope sql_scope(QStringLiteral("auth.register.check"));
 
-    QSqlQuery exists;
-    exists.prepare("SELECT 1 FROM users WHERE account = ? LIMIT 1;");
-    exists.addBindValue(account);
-    if (!exists.exec())
+    const auto exists = UserRepository::accountExists(account);
+    if (!exists)
     {
         res.ok = false;
         res.err = "服务端故障，请稍后重试";
         sendRegisterResponse(sc, request_id, res);
         return;
     }
-    if (exists.next())
+    if (*exists)
     {
         res.ok = false;
         res.err = "账号已存在";
@@ -217,80 +242,36 @@ void ChatServer::handleRegisterMsg(QTcpSocket *sc, const Protocol::MessageData &
         QMetaObject::invokeMethod(this, [this, sc, request_id, account, nickname,
                                          stored, salt, avatar]()
         {
-            if (m_clients.contains(sc))
-                m_clients[sc].m_auth_pending = false;
+            if (m_gateway.connected(sc))
+                m_gateway.session(sc).m_auth_pending = false;
 
             Protocol::RegisterResponse res;
             SqlScope sql_insert(QStringLiteral("auth.register.insert"));
 
-            QSqlDatabase db = QSqlDatabase::database();
-            db.transaction();
+            const auto result = UserRepository::create(account, stored, nickname, avatar,
+                                                       salt, kPasswordIterations);
+            res.ok = result == UserRepository::CreateResult::Created;
+            if (!res.ok)
+                res.err = result == UserRepository::CreateResult::Duplicate
+                    ? QStringLiteral("账号已存在") : QStringLiteral("服务端保存失败，请重试");
 
-            QSqlQuery q(db);
-            q.prepare("INSERT INTO users (account, password, nickname, avatar) VALUES (?, ?, ?, ?);");
-            q.addBindValue(account);
-            q.addBindValue(stored);
-            q.addBindValue(nickname);
-            q.addBindValue(avatar);
-
-            if (!q.exec())
-            {
-                LOG_DEBUG() << q.lastError().text();
-                db.rollback();
-                res.ok = false;
-                res.err = "账号已存在";
-            }
-            else
-            {
-                const qint64 new_id = q.lastInsertId().toLongLong();
-
-                QSqlQuery s(db);
-                s.prepare("INSERT INTO user_password_salts(user_id, salt, iterations) VALUES (?, ?, ?);");
-                s.addBindValue(new_id);
-                s.addBindValue(salt);
-                s.addBindValue(kPasswordIterations);
-
-                if (new_id <= 0 || !s.exec())
-                {
-                    LOG_DEBUG() << "保存密码盐失败:" << s.lastError().text();
-                    db.rollback();
-                    res.ok = false;
-                    res.err = "服务端保存失败，请重试";
-                }
-                else
-                {
-                    db.commit();
-
-                    QSqlQuery self_friend(db);
-                    self_friend.prepare("INSERT INTO friends (user_id, friend_id) VALUES (?, ?);");
-                    self_friend.addBindValue(new_id);
-                    self_friend.addBindValue(new_id);
-                    if (!self_friend.exec())
-                        LOG_DEBUG() << "账号: " << account << " 添加自己为好友失败: "
-                                 << self_friend.lastError().text();
-
-                    res.ok = true;
-                    res.err = "";
-                }
-            }
-
-            if (m_clients.contains(sc))
+            if (m_gateway.connected(sc))
                 sendRegisterResponse(sc, request_id, res);
         }, Qt::QueuedConnection);
     });
 }
 
-void ChatServer::sendRegisterResponse(QTcpSocket *sc, const QString &request_id,
+void AuthService::sendRegisterResponse(QTcpSocket *sc, const QString &request_id,
                                       const Protocol::RegisterResponse &res)
 {
     Protocol::MessageData out;
     out.type = Protocol::MessageType::Register;
     out.request_id = request_id;
     out.data = res.toJson();
-    sendMessage(sc, out);
+    m_gateway.sendMessage(sc, out);
 }
 
-void ChatServer::handleAccountCheckMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
+void AuthService::handleAccountCheckMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
 {
     auto req = Protocol::AccountCheckRequest::fromJson(msg.data);
     Protocol::AccountCheckResult res;
@@ -305,20 +286,16 @@ void ChatServer::handleAccountCheckMsg(QTcpSocket *sc, const Protocol::MessageDa
         SqlScope sql_scope(QStringLiteral("auth.account_check"));
         res.account = req->account.trimmed();
 
-        QSqlQuery q;
-        q.prepare("SELECT 1 FROM users WHERE account = ? LIMIT 1;");
-        q.addBindValue(res.account);
-
-        if (!q.exec())
+        const auto exists = UserRepository::accountExists(res.account);
+        if (!exists)
         {
-            LOG_DEBUG() << "查询账号是否存在失败:" << q.lastError().text();
             res.ok = false;
             res.err = QStringLiteral("服务端查询失败");
         }
         else
         {
             res.ok = true;
-            res.exists = q.next();
+            res.exists = *exists;
         }
     }
 
@@ -326,10 +303,10 @@ void ChatServer::handleAccountCheckMsg(QTcpSocket *sc, const Protocol::MessageDa
     out.type = Protocol::MessageType::Account_check_result;
     out.request_id = msg.request_id;
     out.data = res.toJson();
-    sendMessage(sc, out);
+    m_gateway.sendMessage(sc, out);
 }
 
-void ChatServer::handleLoginMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
+void AuthService::handleLoginMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
 {
     auto req = Protocol::LoginRequest::fromJson(msg.data);
     const QString request_id = msg.request_id;
@@ -343,7 +320,7 @@ void ChatServer::handleLoginMsg(QTcpSocket *sc, const Protocol::MessageData &msg
         return;
     }
 
-    ClientInfo &client = m_clients[sc];
+    ClientInfo &client = m_gateway.session(sc);
     if (client.m_auth_pending)
     {
         res.ok = false;
@@ -379,22 +356,16 @@ void ChatServer::handleLoginMsg(QTcpSocket *sc, const Protocol::MessageData &msg
 
     SqlScope sql_scope(QStringLiteral("auth.login.lookup"));
 
-    QSqlQuery q;
-    q.prepare("SELECT u.user_id, u.nickname, u.avatar, u.password, s.salt, s.iterations, u.signature "
-              "FROM users u LEFT JOIN user_password_salts s ON s.user_id = u.user_id "
-              "WHERE u.account = ?;");
-    q.addBindValue(account);
-
-    if (!q.exec())
+    const auto record = UserRepository::loginRecord(account);
+    if (!record)
     {
-        LOG_DEBUG() << "数据库错误：" << q.lastError().text();
         res.ok = false;
         res.err = "服务端故障，请稍后重试";
         sendLoginResponse(sc, request_id, res);
         return;
     }
 
-    if (!q.next())
+    if (record->id == 0)
     {
         res.ok = false;
         res.err = "账号或密码错误，请确认后重试";
@@ -402,13 +373,13 @@ void ChatServer::handleLoginMsg(QTcpSocket *sc, const Protocol::MessageData &msg
         return;
     }
 
-    const qint64 user_id = q.value(0).toLongLong();
-    const QString nickname = q.value(1).toString();
-    const QString avatar = q.value(2).toString();
-    const QString stored = q.value(3).toString();
-    const QString salt = q.value(4).toString();
-    const int iterations = q.value(5).toInt();
-    const QString signature = q.value(6).toString();
+    const auto user_id = record->id;
+    const auto nickname = record->nickname;
+    const auto avatar = record->avatar;
+    const auto stored = record->stored;
+    const auto salt = record->salt;
+    const auto iterations = record->iterations;
+    const auto signature = record->signature;
 
     if (salt.isEmpty())
     {
@@ -447,10 +418,10 @@ void ChatServer::handleLoginMsg(QTcpSocket *sc, const Protocol::MessageData &msg
         QMetaObject::invokeMethod(this, [this, sc, request_id, account, user_id,
                                          nickname, avatar, signature, password_ok]()
         {
-            if (!m_clients.contains(sc))
+            if (!m_gateway.connected(sc))
                 return;
 
-            m_clients[sc].m_auth_pending = false;
+            m_gateway.session(sc).m_auth_pending = false;
 
             Protocol::LoginResponse res;
             if (!password_ok)
@@ -484,7 +455,7 @@ void ChatServer::handleLoginMsg(QTcpSocket *sc, const Protocol::MessageData &msg
     });
 }
 
-void ChatServer::handleTokenLogin(QTcpSocket *sc, const Protocol::LoginRequest &req,
+void AuthService::handleTokenLogin(QTcpSocket *sc, const Protocol::LoginRequest &req,
                                   const QString &request_id)
 {
     Protocol::LoginResponse res;
@@ -511,11 +482,8 @@ void ChatServer::handleTokenLogin(QTcpSocket *sc, const Protocol::LoginRequest &
         return;
     }
 
-    QSqlQuery q;
-    q.prepare("SELECT account, nickname, avatar, signature FROM users WHERE user_id = ?;");
-    q.addBindValue(user_id);
-
-    if (!q.exec() || !q.next())
+    const auto profile = UserRepository::profile(user_id);
+    if (!profile)
     {
         LOG_WARNING() << "token 对应用户不存在 user_id =" << user_id;
         res.ok = false;
@@ -524,40 +492,40 @@ void ChatServer::handleTokenLogin(QTcpSocket *sc, const Protocol::LoginRequest &
         return;
     }
 
-    const QString account = q.value(0).toString();
+    const QString account = profile->account;
 
     res.ok = true;
     res.uid = user_id;
-    res.nickname = q.value(1).toString();
-    res.avatar = q.value(2).toString();
-    res.signature = q.value(3).toString();
+    res.nickname = profile->nickname;
+    res.avatar = profile->avatar;
+    res.signature = profile->signature;
     res.token = new_token;
 
     LOG_DEBUG() << "token 登录成功 user_id =" << user_id;
     finishLogin(sc, res, request_id, account);
 }
 
-void ChatServer::sendLoginResponse(QTcpSocket *sc, const QString &request_id,
+void AuthService::sendLoginResponse(QTcpSocket *sc, const QString &request_id,
                                    const Protocol::LoginResponse &res)
 {
     Protocol::MessageData out;
     out.type = Protocol::MessageType::Login;
     out.request_id = request_id;
     out.data = res.toJson();
-    sendMessage(sc, out);
+    m_gateway.sendMessage(sc, out);
 }
 
-void ChatServer::finishLogin(QTcpSocket *sc, const Protocol::LoginResponse &res,
+void AuthService::finishLogin(QTcpSocket *sc, const Protocol::LoginResponse &res,
                              const QString &request_id, const QString &account)
 {
-    ClientInfo &client = m_clients[sc];
+    ClientInfo &client = m_gateway.session(sc);
     client.m_user_id = res.uid;
     client.m_account = account;
     client.m_nickname = res.nickname;
     client.m_auth_pending = false;
 
     // 同一账号重复登录：踢掉旧连接（单端登录策略）
-    if (QTcpSocket *old = m_socket_by_user.value(res.uid, nullptr))
+    if (QTcpSocket *old = m_gateway.findSocketByUserId(res.uid))
     {
         if (old != sc)
         {
@@ -565,17 +533,13 @@ void ChatServer::finishLogin(QTcpSocket *sc, const Protocol::LoginResponse &res,
             old->disconnectFromHost();
         }
     }
-    m_socket_by_user[res.uid] = sc;
+    m_gateway.bindUser(res.uid, sc);
 
     // 登录响应先发，再补发离线消息：客户端收到登录响应后才会建主窗口
     sendLoginResponse(sc, request_id, res);
 
     if (res.ok && res.uid > 0)
     {
-        broadcastPresence(res.uid, true);
-        deliverOfflineMessages(sc, res.uid);
-        deliverOfflineGroupMessages(sc, res.uid);
-        deliverPendingFriendRequests(sc, res.uid);
-        deliverPendingGroupRequests(sc, res.uid);
+        emit loggedIn(sc, res.uid);
     }
 }

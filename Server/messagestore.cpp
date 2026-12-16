@@ -188,3 +188,11 @@ bool MessageStore::markState(qint64 msg_id, int state)
     }
     return true;
 }
+
+qint64 MessageStore::senderId(qint64 messageId)
+{
+    QSqlQuery q;
+    q.prepare("SELECT from_id FROM messages WHERE msg_id=?");
+    q.addBindValue(messageId);
+    return q.exec() && q.next() ? q.value(0).toLongLong() : 0;
+}

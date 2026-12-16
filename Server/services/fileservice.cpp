@@ -1,24 +1,75 @@
 // 文件服务：上传/下载会话、文件流控、断线清理。
-#include "chatserver.h"
+#include "fileservice.h"
+#include "repositories/filerepository.h"
 #include "logger.h"
 #include "servermetrics.h"
+#include "fileioworker.h"
 
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QThread>
 #include <QTimer>
 #include <QUuid>
 
-QString ChatServer::filesDir() const
+FileService::~FileService()
+{
+    if (m_file_thread)
+    {
+        m_file_thread->quit();
+        if (!m_file_thread->wait(5000))
+        {
+            m_file_thread->terminate();
+            m_file_thread->wait();
+        }
+    }
+
+    // worker 由 QThread::finished -> deleteLater 负责释放
+    m_file_worker = nullptr;
+
+    delete m_file_thread;
+    m_file_thread = nullptr;
+}
+
+void FileService::start(const QString &directory)
+{
+    if (m_file_thread)
+        return;
+    m_data_dir = directory;
+    m_file_thread = new QThread;
+    m_file_worker = new FileIoWorker;
+    m_file_worker->moveToThread(m_file_thread);
+
+    connect(m_file_thread, &QThread::finished,
+            m_file_worker, &QObject::deleteLater);
+
+    connect(this, &FileService::requestWriteUploadChunk,
+            m_file_worker, &FileIoWorker::writeUploadChunk, Qt::QueuedConnection);
+    connect(this, &FileService::requestAbortUpload,
+            m_file_worker, &FileIoWorker::abortUpload, Qt::QueuedConnection);
+    connect(this, &FileService::requestReadDownloadChunk,
+            m_file_worker, &FileIoWorker::readDownloadChunk, Qt::QueuedConnection);
+
+    connect(m_file_worker, &FileIoWorker::uploadFinished,
+            this, &FileService::onUploadFinished, Qt::QueuedConnection);
+    connect(m_file_worker, &FileIoWorker::downloadChunkReady,
+            this, &FileService::onDownloadChunkReady, Qt::QueuedConnection);
+    connect(m_file_worker, &FileIoWorker::downloadFailed,
+            this, &FileService::onDownloadFailed, Qt::QueuedConnection);
+
+    m_file_thread->start();
+}
+
+QString FileService::filesDir() const
 {
     return m_data_dir + QStringLiteral("/files");
 }
 
-void ChatServer::handleFileUploadBeginMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
+void FileService::handleFileUploadBeginMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
 {
     auto req = Protocol::FileUploadBegin::fromJson(msg.data);
-    const qint64 me = m_clients[sc].m_user_id;
+    const qint64 me = m_gateway.session(sc).m_user_id;
 
     Protocol::FileUploadBeginResult res;
 
@@ -38,17 +89,8 @@ void ChatServer::handleFileUploadBeginMsg(QTcpSocket *sc, const Protocol::Messag
     {
         const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
 
-        QSqlQuery q;
-        q.prepare("INSERT INTO files(file_id, owner_id, name, size, created_at) VALUES (?, ?, ?, ?, ?);");
-        q.addBindValue(id);
-        q.addBindValue(me);
-        q.addBindValue(req->name);
-        q.addBindValue(req->size);
-        q.addBindValue(QDateTime::currentMSecsSinceEpoch());
-
-        if (!q.exec())
+        if (!FileRepository::create(id, me, req->name, req->size, QDateTime::currentMSecsSinceEpoch()))
         {
-            LOG_DEBUG() << "文件元数据入库失败:" << q.lastError().text();
             res.ok = false;
             res.err = QStringLiteral("服务端保存失败");
         }
@@ -72,10 +114,10 @@ void ChatServer::handleFileUploadBeginMsg(QTcpSocket *sc, const Protocol::Messag
     out.type = Protocol::MessageType::File_upload_begin_result;
     out.request_id = msg.request_id;
     out.data = res.toJson();
-    sendMessage(sc, out);
+    m_gateway.sendMessage(sc, out);
 }
 
-void ChatServer::handleFileUploadChunkMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
+void FileService::handleFileUploadChunkMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
 {
     auto chunk = Protocol::FileUploadChunk::fromJson(msg.data);
     if (!chunk)
@@ -92,7 +134,7 @@ void ChatServer::handleFileUploadChunkMsg(QTcpSocket *sc, const Protocol::Messag
     emit requestWriteUploadChunk(chunk->file_id, it->path, chunk->data, chunk->last);
 }
 
-void ChatServer::onUploadFinished(const QString &file_id, bool ok, const QString &err)
+void FileService::onUploadFinished(const QString &file_id, bool ok, const QString &err)
 {
     auto it = m_uploads.find(file_id);
     if (it == m_uploads.end())
@@ -102,10 +144,10 @@ void ChatServer::onUploadFinished(const QString &file_id, bool ok, const QString
     const qint64 owner_id = it->user_id;
     m_uploads.erase(it);
 
-    if (!socket || !m_clients.contains(socket))
+    if (!socket || !m_gateway.connected(socket))
         return;
 
-    if (m_clients.value(socket).m_user_id != owner_id)
+    if (m_gateway.session(socket).m_user_id != owner_id)
         return;
 
     Protocol::FileUploadResult res;
@@ -116,47 +158,20 @@ void ChatServer::onUploadFinished(const QString &file_id, bool ok, const QString
     Protocol::MessageData out;
     out.type = Protocol::MessageType::File_upload_result;
     out.data = res.toJson();
-    sendMessage(socket, out);
+    m_gateway.sendMessage(socket, out);
 }
 
-void ChatServer::handleFileDownloadMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
+void FileService::handleFileDownloadMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
 {
     SqlScope sql_scope(QStringLiteral("file.permission"));
 
     auto req = Protocol::FileDownload::fromJson(msg.data);
-    const qint64 me = m_clients[sc].m_user_id;
+    const qint64 me = m_gateway.session(sc).m_user_id;
     if (!req || me <= 0)
         return;
 
     // 权限：上传者自己，或者这条 file_id 出现在我能看到的会话消息里
-    bool allowed = false;
-
-    QSqlQuery owner_q;
-    owner_q.prepare("SELECT owner_id FROM files WHERE file_id = ?;");
-    owner_q.addBindValue(req->file_id);
-    if (owner_q.exec() && owner_q.next() && owner_q.value(0).toLongLong() == me)
-        allowed = true;
-
-    if (!allowed)
-    {
-        QSqlQuery single;
-        single.prepare("SELECT 1 FROM messages WHERE body LIKE ? AND (from_id = ? OR to_id = ?) LIMIT 1;");
-        single.addBindValue(QStringLiteral("%") + req->file_id + QStringLiteral("%"));
-        single.addBindValue(me);
-        single.addBindValue(me);
-        allowed = single.exec() && single.next();
-    }
-
-    if (!allowed)
-    {
-        QSqlQuery group;
-        group.prepare("SELECT 1 FROM group_messages gm "
-                      "JOIN group_members m ON m.group_id = gm.group_id AND m.user_id = ? "
-                      "WHERE gm.body LIKE ? LIMIT 1;");
-        group.addBindValue(me);
-        group.addBindValue(QStringLiteral("%") + req->file_id + QStringLiteral("%"));
-        allowed = group.exec() && group.next();
-    }
+    const bool allowed = FileRepository::canDownload(req->file_id, me);
 
     if (QUuid(req->file_id).isNull())
     {
@@ -185,19 +200,19 @@ void ChatServer::handleFileDownloadMsg(QTcpSocket *sc, const Protocol::MessageDa
     pumpDownload(key);
 }
 
-void ChatServer::pumpDownload(const QString &request_key)
+void FileService::pumpDownload(const QString &request_key)
 {
     auto it = m_downloads.find(request_key);
     if (it == m_downloads.end())
         return;
 
-    if (!m_clients.contains(it->socket))
+    if (!m_gateway.connected(it->socket))
     {
         m_downloads.erase(it);
         return;
     }
 
-    if (m_clients.value(it->socket).m_user_id != it->user_id)
+    if (m_gateway.session(it->socket).m_user_id != it->user_id)
     {
         m_downloads.erase(it);
         return;
@@ -218,7 +233,7 @@ void ChatServer::pumpDownload(const QString &request_key)
                                   it->offset, it->seq, it->total);
 }
 
-void ChatServer::onDownloadChunkReady(const QString &request_key, const QString &file_id,
+void FileService::onDownloadChunkReady(const QString &request_key, const QString &file_id,
                                       int seq, int total, bool last,
                                       const QString &base64, qint64 next_offset)
 {
@@ -228,13 +243,13 @@ void ChatServer::onDownloadChunkReady(const QString &request_key, const QString 
 
     it->in_flight = false;
 
-    if (!m_clients.contains(it->socket))
+    if (!m_gateway.connected(it->socket))
     {
         m_downloads.erase(it);
         return;
     }
 
-    if (m_clients.value(it->socket).m_user_id != it->user_id)
+    if (m_gateway.session(it->socket).m_user_id != it->user_id)
     {
         m_downloads.erase(it);
         return;
@@ -251,7 +266,7 @@ void ChatServer::onDownloadChunkReady(const QString &request_key, const QString 
     out.type = Protocol::MessageType::File_download_chunk;
     out.request_id = it->request_id;
     out.data = chunk.toJson();
-    sendMessage(it->socket, out);
+    m_gateway.sendMessage(it->socket, out);
 
     it->offset = next_offset;
     it->seq = seq + 1;
@@ -266,13 +281,13 @@ void ChatServer::onDownloadChunkReady(const QString &request_key, const QString 
     pumpDownload(request_key);
 }
 
-void ChatServer::onDownloadFailed(const QString &request_key, const QString &err)
+void FileService::onDownloadFailed(const QString &request_key, const QString &err)
 {
     LOG_DEBUG() << "文件下载失败:" << request_key << err;
     m_downloads.remove(request_key);
 }
 
-void ChatServer::cleanupFileSessionsForSocket(QTcpSocket *sc)
+void FileService::cleanupFileSessionsForSocket(QTcpSocket *sc)
 {
     for (auto it = m_uploads.begin(); it != m_uploads.end();)
     {

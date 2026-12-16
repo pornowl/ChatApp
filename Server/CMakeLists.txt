@@ -6,41 +6,57 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(CMAKE_AUTOMOC ON)
 
-# 服务端只要 Core + Network——没有 Gui/Widgets（无界面程序）
-# 以后接数据库时再把 Sql 加进 COMPONENTS
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Network Sql)
 
-qt_add_executable(ChatServer
-    main.cpp
-    chatserver.h chatserver.cpp
-    chatserver_auth.cpp
-    chatserver_friend.cpp
-    chatserver_group.cpp
-    chatserver_group_admin.cpp
-    chatserver_profile.cpp
-    chatserver_file.cpp
+add_library(ServerStorage STATIC
+    serverdatabase.h serverdatabase.cpp
+    repositories/sqlhelpers.h
+    repositories/userrepository.h repositories/userrepository.cpp
+    repositories/friendrepository.h repositories/friendrepository.cpp
+    repositories/filerepository.h repositories/filerepository.cpp
+    repositories/grouprepository.h repositories/grouprepository.cpp
+    repositories/groupmessagerepository.h repositories/groupmessagerepository.cpp
     logger.h logger.cpp
-    ratelimiter.h ratelimiter.cpp
     servermetrics.h servermetrics.cpp
     tokens.h tokens.cpp
-    fileioworker.h fileioworker.cpp
     messagestore.h messagestore.cpp
-    ../Common/protocol.h
-    ../Common/passwordhash.h
-    ../Common/accountrules.h
-    ../Common/group_rules.h
-    # ---- 逐步添加（服务端路线）----
-    # chatserver.h     chatserver.cpp      # Step1: 监听 + accept，每连接一个 socket
-    # clientsession.h  clientsession.cpp   # Step2: 每连接会话（粘包切包 + 命令分发）
 )
+target_include_directories(ServerStorage PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../Common)
+target_link_libraries(ServerStorage PUBLIC Qt6::Core Qt6::Network Qt6::Sql)
 
-target_link_libraries(ChatServer PRIVATE
-    Qt6::Core
-    Qt6::Network
-    Qt6::Sql
+add_library(ChatServices STATIC
+    sessiongateway.h messagestream.h requestdispatcher.h
+    services/serverservices.h services/requestmemo.h
+    services/authservice.h services/authservice.cpp
+    services/friendservice.h services/friendservice.cpp
+    services/messageservice.h services/messageservice.cpp
+    services/groupservice.h services/groupservice.cpp services/groupservice_admin.cpp
+    services/profileservice.h services/profileservice.cpp
+    services/fileservice.h services/fileservice.cpp
+    ratelimiter.h ratelimiter.cpp
+    fileioworker.h fileioworker.cpp
 )
+target_link_libraries(ChatServices PUBLIC ServerStorage)
 
-target_include_directories(ChatServer PRIVATE ${CMAKE_SOURCE_DIR}/Common)
-# 注意：这里故意不设 WIN32_EXECUTABLE——保留控制台，qInfo/qDebug 日志直接可见。
-# "后台运行"是操作系统的启动方式问题（见 main.cpp 里的注释），
-# 不是编译选项——隐藏控制台只会让你失去日志。
+qt_add_executable(ChatServer main.cpp chatserver.h chatserver.cpp)
+target_link_libraries(ChatServer PRIVATE ChatServices)
+
+if(BUILD_TESTING)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(RequestDispatcherTest tests/requestdispatchertest.cpp)
+    target_include_directories(RequestDispatcherTest PRIVATE . ../Common)
+    target_link_libraries(RequestDispatcherTest PRIVATE Qt6::Test Qt6::Network)
+    add_test(NAME RequestDispatcherTest COMMAND RequestDispatcherTest)
+
+    add_executable(ServerDatabaseTest tests/serverdatabasetest.cpp)
+    target_link_libraries(ServerDatabaseTest PRIVATE ServerStorage Qt6::Test)
+    add_test(NAME ServerDatabaseTest COMMAND ServerDatabaseTest)
+
+    add_executable(ChatServicesTest tests/chatservicestest.cpp)
+    target_link_libraries(ChatServicesTest PRIVATE ChatServices Qt6::Test)
+    add_test(NAME ChatServicesTest COMMAND ChatServicesTest)
+
+    add_executable(ServerRepositoryTest tests/serverrepositorytest.cpp)
+    target_link_libraries(ServerRepositoryTest PRIVATE ServerStorage Qt6::Test)
+    add_test(NAME ServerRepositoryTest COMMAND ServerRepositoryTest)
+endif()

@@ -37,6 +37,7 @@ class MainWindow : public FramelessWindow
     Q_OBJECT
 
 protected:
+    void changeEvent(QEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 public:

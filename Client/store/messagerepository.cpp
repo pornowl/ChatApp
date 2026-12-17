@@ -495,6 +495,52 @@ std::optional<int> MessageRepository::storedState(int type, qint64 id, bool self
     return q.value(0).toInt();
 }
 
+std::optional<int> MessageRepository::unreadCount(int type, qint64 peer) const
+{
+    if (!isOpen())
+        return std::nullopt;
+    QSqlQuery q(m_database.connection());
+    q.prepare("SELECT COALESCE((SELECT unread_count FROM conversations WHERE peer_type=? AND peer_id=?),0)");
+    q.addBindValue(type);
+    q.addBindValue(peer);
+    if (!q.exec() || !q.next())
+        return std::nullopt;
+    return q.value(0).toInt();
+}
+
+std::optional<QList<qint64>> MessageRepository::markConversationRead(int type, qint64 peer)
+{
+    const auto count = unreadCount(type, peer);
+    if (!count)
+        return std::nullopt;
+    QList<qint64> receipts;
+    if (*count == 0)
+        return receipts;
+
+    auto db = m_database.connection();
+    SqlTransaction transaction(db);
+    if (!transaction.started())
+        return std::nullopt;
+    QSqlQuery q(db);
+    // 群聊仅更新本地进度。私聊回执和已读状态必须在同一事务落库。
+    q.prepare("UPDATE messages SET state=3,read_pending=(peer_type=0) "
+              "WHERE peer_type=? AND peer_id=? AND is_self=0 AND state=2 AND server_id IS NOT NULL "
+              "RETURNING server_id");
+    q.addBindValue(type);
+    q.addBindValue(peer);
+    if (!q.exec())
+        return std::nullopt;
+    while (q.next())
+        if (type == 0)
+            receipts.append(q.value(0).toLongLong());
+    if (q.lastError().isValid())
+        return std::nullopt;
+    q.finish();
+    if (!transaction.commit())
+        return std::nullopt;
+    return receipts;
+}
+
 QList<MessageRepository::Unread> MessageRepository::unreadCounts(bool *ok) const
 {
     if (ok) *ok = false;
@@ -502,9 +548,7 @@ QList<MessageRepository::Unread> MessageRepository::unreadCounts(bool *ok) const
     if (!isOpen())
         return result;
     QSqlQuery q(m_database.connection());
-    // 旧库的 0 无法区分已查看的历史消息。仅恢复明确标为已送达的未读数。
-    if (q.exec("SELECT peer_type,peer_id,COUNT(*) FROM messages WHERE is_self=0 AND state=2 "
-               "AND server_id IS NOT NULL GROUP BY peer_type,peer_id"))
+    if (q.exec("SELECT peer_type,peer_id,unread_count FROM conversations WHERE unread_count>0"))
         while (q.next())
             result.append({q.value(0).toInt(), q.value(1).toLongLong(), q.value(2).toInt()});
     if (!q.isActive() || q.lastError().isValid())

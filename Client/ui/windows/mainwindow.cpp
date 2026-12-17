@@ -457,6 +457,13 @@ void MainWindow::openAddFriendDialog()
     m_add_friend_dialog->activateWindow();
 }
 
+void MainWindow::changeEvent(QEvent *event)
+{
+    FramelessWindow::changeEvent(event);
+    if (event->type() == QEvent::ActivationChange || event->type() == QEvent::WindowStateChange)
+        QTimer::singleShot(0, this, [this] { m_conversations->resume(); });
+}
+
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
     if (event->type() == QEvent::MouseButtonPress && m_searchPopup)

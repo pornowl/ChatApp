@@ -23,6 +23,13 @@ bool ChatPage::isCurrent() const
     return ui->stackList->currentIndex() == 0 && ui->stackChat->currentWidget() == ui->chatPage;
 }
 
+bool ChatPage::canReadMessages() const
+{
+    const auto *window = ui->chatPage->window();
+    return isCurrent() && ui->chatPage->isVisible() && window->isActiveWindow()
+        && !window->isMinimized() && m_timeline->followingLatest();
+}
+
 void ChatPage::clear()
 {
     m_typingTimer.stop();

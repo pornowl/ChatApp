@@ -44,7 +44,7 @@ QList<LocalConversation> ConversationRepository::conversations(bool *ok) const
 
     QSqlDatabase db = m_database.connection();
     QSqlQuery q(db);
-    q.prepare("SELECT peer_type, peer_id, peer_name, last_text, last_time "
+    q.prepare("SELECT peer_type, peer_id, peer_name, last_text, last_time, unread_count, last_read_local_id "
               "FROM conversations ORDER BY last_time DESC;");
     if (!q.exec())
     {
@@ -60,6 +60,8 @@ QList<LocalConversation> ConversationRepository::conversations(bool *ok) const
         c.peer_name = q.value(2).toString();
         c.last_text = q.value(3).toString();
         c.last_time = q.value(4).toLongLong();
+        c.unread_count = q.value(5).toInt();
+        c.last_read_local_id = q.value(6).toLongLong();
         result.append(c);
     }
     if (q.lastError().isValid())

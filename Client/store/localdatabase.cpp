@@ -11,7 +11,8 @@
 #include <QUuid>
 
 namespace {
-bool ensureColumns(QSqlDatabase &db, const QString &table, const QStringList &definitions)
+bool ensureColumns(QSqlDatabase &db, const QString &table, const QStringList &definitions,
+                   bool *changed = nullptr)
 {
     // 表名和列定义只来自下方建表代码。
     QSqlQuery q(db);
@@ -20,14 +21,79 @@ bool ensureColumns(QSqlDatabase &db, const QString &table, const QStringList &de
     QSet<QString> columns;
     while (q.next())
         columns.insert(q.value(1).toString());
+    if (q.lastError().isValid())
+        return false;
     q.finish();
     for (const auto &definition : definitions)
     {
         if (columns.contains(definition.section(' ', 0, 0)))
             continue;
+        if (changed) *changed = true;
         if (!q.exec(QStringLiteral("ALTER TABLE %1 ADD COLUMN %2").arg(table, definition)))
         {
             qWarning() << "本地数据库补列失败" << q.lastError();
+            return false;
+        }
+    }
+    return true;
+}
+
+// 在 initSchema 的事务内升级。未读按本地到达顺序记录，不用服务端 ID 或时间戳过滤补发消息。
+bool initReadProgress(QSqlDatabase &db)
+{
+    bool upgrade = false;
+    if (!ensureColumns(db, "conversations", {"unread_count INTEGER NOT NULL DEFAULT 0",
+                                             "last_read_local_id INTEGER NOT NULL DEFAULT 0"}, &upgrade))
+        return false;
+    QSqlQuery q(db);
+    if (upgrade)
+    {
+        // 旧库 state=0 的历史记录没有可靠阅读信息，不凭空增加未读数。
+        if (!q.exec(R"(
+            INSERT INTO conversations(peer_type,peer_id,unread_count,last_read_local_id)
+            SELECT peer_type,peer_id,SUM(state=2),MAX(CASE WHEN state=3 THEN local_id ELSE 0 END)
+            FROM messages WHERE is_self=0 AND server_id IS NOT NULL AND state IN (2,3)
+            GROUP BY peer_type,peer_id
+            ON CONFLICT(peer_type,peer_id) DO UPDATE SET
+                unread_count=excluded.unread_count,last_read_local_id=excluded.last_read_local_id
+        )"))
+            return false;
+    }
+    // 触发器与消息写入共享事务。重复消息的 INSERT ... DO NOTHING 不会触发计数。
+    const QStringList statements = {
+        "CREATE INDEX IF NOT EXISTS idx_local_unread ON messages(peer_type,peer_id,local_id) "
+        "WHERE is_self=0 AND state=2 AND server_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_pending_reads ON messages(server_id) WHERE read_pending=1",
+        R"(CREATE TRIGGER IF NOT EXISTS local_incoming_insert AFTER INSERT ON messages
+           WHEN NEW.is_self=0 AND NEW.server_id IS NOT NULL AND NEW.state IN (2,3)
+           BEGIN
+             INSERT INTO conversations(peer_type,peer_id,unread_count,last_read_local_id)
+             VALUES(NEW.peer_type,NEW.peer_id,NEW.state=2,CASE WHEN NEW.state=3 THEN NEW.local_id ELSE 0 END)
+             ON CONFLICT(peer_type,peer_id) DO UPDATE SET
+               unread_count=unread_count+excluded.unread_count,
+               last_read_local_id=MAX(last_read_local_id,excluded.last_read_local_id);
+           END)",
+        R"(CREATE TRIGGER IF NOT EXISTS local_incoming_state AFTER UPDATE OF state ON messages
+           WHEN NEW.is_self=0 AND NEW.server_id IS NOT NULL AND OLD.state<>NEW.state
+           BEGIN
+             UPDATE conversations SET
+               unread_count=MAX(0,unread_count+(NEW.state=2)-(OLD.state=2)),
+               last_read_local_id=CASE WHEN NEW.state=3 THEN MAX(last_read_local_id,NEW.local_id)
+                                       ELSE last_read_local_id END
+             WHERE peer_type=NEW.peer_type AND peer_id=NEW.peer_id;
+           END)",
+        R"(CREATE TRIGGER IF NOT EXISTS local_unread_delete AFTER DELETE ON messages
+           WHEN OLD.is_self=0 AND OLD.server_id IS NOT NULL AND OLD.state=2
+           BEGIN
+             UPDATE conversations SET unread_count=MAX(0,unread_count-1)
+             WHERE peer_type=OLD.peer_type AND peer_id=OLD.peer_id;
+           END)"
+    };
+    for (const auto &statement : statements)
+    {
+        if (!q.exec(statement))
+        {
+            qWarning() << "初始化阅读进度失败" << q.lastError();
             return false;
         }
     }
@@ -146,6 +212,9 @@ bool initSchema(QSqlDatabase &db)
         qCritical() << "创建 idx_local_peer_server 失败:" << q.lastError().text();
         return false;
     }
+
+    if (!initReadProgress(db))
+        return false;
 
     const QString profileSql =
         "CREATE TABLE IF NOT EXISTS user_profiles("

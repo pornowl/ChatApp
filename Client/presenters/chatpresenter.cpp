@@ -32,12 +32,16 @@ bool ChatPresenter::open(ContactType type, qint64 id, const QString &title, qint
         return false;
     bool ok = false;
     auto history = m_messageRepo.messages(int(type), id, 200, &ok);
+    bool historyOnly = false;
     if (ok && focus_local_id > 0 && std::none_of(history.cbegin(), history.cend(),
             [focus_local_id](const LocalMessage &m) { return m.local_id == focus_local_id; }))
     {
         auto around = m_messageRepo.messagesAround(int(type), id, focus_local_id, 200, &ok);
         if (!around.isEmpty())
+        {
             history = std::move(around);
+            historyOnly = true;
+        }
     }
     if (!ok)
     {
@@ -46,22 +50,27 @@ bool ChatPresenter::open(ContactType type, qint64 id, const QString &title, qint
     }
     m_type = type;
     m_peer = id;
-    m_pending_reads.clear();
+    m_historyOnly = historyOnly;
     m_view.showConversation(type, id, title, history);
-    if (type == ContactType::Friend && id != m_uid)
-    {
-        for (const auto &m : std::as_const(history))
-            if (!m.is_self && m.server_id > 0 && m.state < int(Protocol::MessageState::Read))
-                m_pending_reads.insert(m.server_id);
-    }
-    resume();
+    // 搜索定位在渲染后执行，不能在滚动前就清空未读。
+    if (focus_local_id <= 0)
+        resume();
     return true;
 }
 
-void ChatPresenter::clearUnread(const QString &key)
+void ChatPresenter::displayUnread(ContactType type, qint64 peer, int count)
 {
-    m_unread.remove(key);
-    m_view.setUnread(key, 0);
+    if (count > 0 && type == ContactType::Friend && m_view.isFriendMuted(peer))
+        count = 0;
+    m_view.setUnread(conversationKey(type, peer), count);
+}
+
+void ChatPresenter::refreshUnread(ContactType type, qint64 peer)
+{
+    const auto count = m_messageRepo.unreadCount(int(type), peer);
+    if (!count)
+        return emit storageError(tr("未读消息数量读取失败"));
+    displayUnread(type, peer, *count);
 }
 
 void ChatPresenter::restoreUnread()
@@ -71,44 +80,17 @@ void ChatPresenter::restoreUnread()
     if (!ok)
         return emit storageError(tr("未读消息数量读取失败"));
     for (const auto &row : rows)
-    {
-        const auto type = static_cast<ContactType>(row.type);
-        if (type == ContactType::Friend && m_view.isFriendMuted(row.peer))
-            continue;
-        const auto key = conversationKey(type, row.peer);
-        m_unread[key] = row.count;
-        m_view.setUnread(key, row.count);
-    }
+        displayUnread(static_cast<ContactType>(row.type), row.peer, row.count);
 }
 
 void ChatPresenter::resume()
 {
-    if (m_peer <= 0 || !m_view.isChatPageVisible())
+    if (m_peer <= 0 || m_historyOnly || !m_view.isChatPageVisible())
         return;
-    bool ok = false;
-    const auto ids = m_messageRepo.unreadIds(int(m_type), m_peer, &ok);
-    if (!ok)
-        return emit storageError(tr("未读消息读取失败"));
-    for (auto id : ids)
-        m_pending_reads.insert(id);
-    while (!m_pending_reads.isEmpty())
-    {
-        const auto id = *m_pending_reads.cbegin();
-        if (!markRead(m_type, id))
-            return;
-        m_pending_reads.remove(id);
-    }
-    clearUnread(currentKey());
-}
-
-bool ChatPresenter::markRead(ContactType type, qint64 id)
-{
-    if (type == ContactType::Friend)
-        return m_messages.reportState(id, Protocol::MessageState::Read);
-    if (m_messageRepo.setState(int(type), id, int(Protocol::MessageState::Read)))
-        return true;
-    emit storageError(tr("群聊阅读进度保存失败"));
-    return false;
+    if (m_messages.readConversation(m_type, m_peer))
+        displayUnread(m_type, m_peer, 0);
+    else
+        refreshUnread(m_type, m_peer);
 }
 
 bool ChatPresenter::remove(ContactType type, qint64 id)
@@ -123,12 +105,11 @@ bool ChatPresenter::remove(ContactType type, qint64 id)
     for (const auto &row : pending)
         if (row.type == int(type) && row.peer == id)
             m_messages.cancel(row.message.request_id);
-    m_unread.remove(conversationKey(type, id));
     if (m_type == type && m_peer == id)
     {
         m_peer = 0;
         m_type = ContactType::Friend;
-        m_pending_reads.clear();
+        m_historyOnly = false;
     }
     return true;
 }
@@ -145,10 +126,8 @@ void ChatPresenter::receive(ContactType type, qint64 peer, const LocalMessage &m
     if (m.is_self || (type == ContactType::Friend && peer == m_uid))
         return;
 
-    const QString key = conversationKey(type, peer);
-    const bool viewing = active && m_view.isChatPageVisible();
-    if (viewing && m.server_id > 0 && markRead(type, m.server_id))
-        return;
-    if (type == ContactType::Group || !m_view.isFriendMuted(peer))
-        m_view.setUnread(key, ++m_unread[key]);
+    if (active && !m_historyOnly && m_view.isChatPageVisible())
+        resume();
+    else
+        refreshUnread(type, peer);
 }

@@ -33,7 +33,13 @@ MessageTimeline::MessageTimeline(QScrollArea *area, QVBoxLayout *layout)
     new TransientScrollBar(area);
     m_settle.setSingleShot(true);
     m_settle.setInterval(120);
-    connect(&m_settle, &QTimer::timeout, this, [this] { m_scroll_target_local_id = 0; });
+    connect(&m_settle, &QTimer::timeout, this, [this] {
+        m_scroll_target_local_id = 0;
+        const auto *bar = m_area->verticalScrollBar();
+        m_stick_to_bottom = bar->value() >= bar->maximum() - 4;
+        if (m_stick_to_bottom)
+            emit latestReached();
+    });
     connect(m_area->verticalScrollBar(), &QScrollBar::rangeChanged,
             this, [this](int, int max)
     {
@@ -45,7 +51,10 @@ MessageTimeline::MessageTimeline(QScrollArea *area, QVBoxLayout *layout)
     connect(m_area->verticalScrollBar(), &QScrollBar::valueChanged,
             this, [this](int value)
     {
+        const bool wasFollowing = followingLatest();
         m_stick_to_bottom = value >= m_area->verticalScrollBar()->maximum() - 4;
+        if (!wasFollowing && followingLatest())
+            emit latestReached();
     });
 }
 
@@ -58,9 +67,12 @@ bool MessageTimeline::eventFilter(QObject *watched, QEvent *event)
 
 void MessageTimeline::followLatest()
 {
+    const bool wasFollowing = followingLatest();
     m_scroll_target_local_id = 0;
     m_settle.stop();
     m_stick_to_bottom = true;
+    if (!wasFollowing)
+        emit latestReached();
 }
 
 int MessageTimeline::currentBubbleMaxWidth() const

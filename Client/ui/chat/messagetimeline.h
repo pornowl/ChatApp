@@ -21,6 +21,7 @@ public:
                           qint64 sender_id = 0);
     void clear();
     void followLatest();
+    bool followingLatest() const { return m_stick_to_bottom && m_scroll_target_local_id == 0; }
     void scrollToBubble(qint64 localId);
     const QList<TextBubble *> &bubbles() const { return m_bubbles; }
     void indexMessage(TextBubble *bubble, qint64 localId, qint64 serverId, const QString &requestId);
@@ -31,6 +32,7 @@ public:
     void markDownloaded(const QString &id);
 
 signals:
+    void latestReached();
     void downloadRequested(const QString &id, const QString &name);
 
 protected:

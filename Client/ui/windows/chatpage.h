@@ -17,6 +17,7 @@ public:
     void open(const QString &name, bool group, bool online);
     void clear();
     bool isCurrent() const;
+    bool canReadMessages() const;
     void setName(const QString &name);
     void setOnline(bool online);
     void setTyping(qint64 sender, bool typing, const QString &member = {});

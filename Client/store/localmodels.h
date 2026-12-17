@@ -42,4 +42,6 @@ struct LocalConversation
     QString peer_name;
     QString last_text;
     qint64  last_time = 0;
+    int unread_count = 0;
+    qint64 last_read_local_id = 0; // 本会话已读入站消息中最大的本地 ID
 };

@@ -17,6 +17,7 @@ public:
     void recover();
     bool send(ContactType type, qint64 peer, const QString &body, int kind);
     void handleMessage(const Protocol::MessageData &msg);
+    bool readConversation(ContactType type, qint64 peer);
     bool reportState(qint64 id, Protocol::MessageState state);
     void reject(const QString &request, const QString &reason);
 
@@ -30,6 +31,7 @@ signals:
     void stateChanged(qint64 id, int state);
 
 private:
+    void sendReadReceipts(const QList<qint64> &ids);
     void transmit(ContactType type, qint64 peer, const LocalMessage &message);
     void receive(ContactType type, qint64 peer, LocalMessage message, bool groupAck = false);
     void applyStatus(Protocol::MessageStatus status);

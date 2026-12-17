@@ -73,8 +73,30 @@ void MessageService::recover()
     const auto reads = m_messageRepo.pendingReads(&ok);
     if (!ok)
         emit storageError(tr("待同步已读回执读取失败，请稍后重新登录"));
-    for (const auto id : reads)
-        reportState(id, MessageState::Read);
+    sendReadReceipts(reads);
+}
+
+void MessageService::sendReadReceipts(const QList<qint64> &ids)
+{
+    for (const auto id : ids)
+    {
+        if (m_paused)
+            break;
+        const Protocol::MessageStatus status{id, MessageStateMachine::Read};
+        emit sendRequested(MessageType::Message_status, status.toJson(), {});
+    }
+}
+
+bool MessageService::readConversation(ContactType type, qint64 peer)
+{
+    const auto receipts = m_messageRepo.markConversationRead(int(type), peer);
+    if (!receipts)
+    {
+        emit storageError(tr("阅读进度保存失败，未读消息已保留"));
+        return false;
+    }
+    sendReadReceipts(*receipts);
+    return true;
 }
 
 void MessageService::transmit(ContactType type, qint64 peer, const LocalMessage &out)

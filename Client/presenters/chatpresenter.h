@@ -1,7 +1,6 @@
 #pragma once
 
 #include "../services/messageservice.h"
-#include <QSet>
 
 // 视图只暴露聊天页面需要的操作，测试时无需创建 QWidget。
 class ChatView
@@ -39,13 +38,13 @@ public:
     bool remove(ContactType type, qint64 id);
     void resume();
     bool send(const QString &body, int kind);
-    void clearUnread(const QString &key);
+    void refreshUnread(ContactType type, qint64 peer);
 
 signals:
     void storageError(const QString &reason);
 
 private:
-    bool markRead(ContactType type, qint64 id);
+    void displayUnread(ContactType type, qint64 peer, int count);
     void receive(ContactType type, qint64 peer, const LocalMessage &message, bool profile_missing);
 
     ChatView &m_view;
@@ -55,6 +54,5 @@ private:
     const qint64 m_uid;
     ContactType m_type = ContactType::Friend;
     qint64 m_peer = 0;
-    QHash<QString, int> m_unread;
-    QSet<qint64> m_pending_reads;
+    bool m_historyOnly = false;
 };

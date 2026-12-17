@@ -40,6 +40,9 @@ public:
     };
     QList<Outgoing> pendingOutgoing(bool *ok = nullptr) const;
     QList<qint64> pendingReads(bool *ok = nullptr) const;
+    std::optional<int> unreadCount(int type, qint64 peer) const;
+    // 成功时返回本次真正转为已读、需要通知服务端的私聊消息 ID。
+    std::optional<QList<qint64>> markConversationRead(int type, qint64 peer);
     QList<Unread> unreadCounts(bool *ok = nullptr) const;
     QList<qint64> unreadIds(int type, qint64 peer, bool *ok = nullptr) const;
     bool hasRequest(const QString &request, bool *ok = nullptr) const;

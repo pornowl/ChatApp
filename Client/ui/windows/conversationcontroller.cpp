@@ -30,6 +30,8 @@ ConversationController::ConversationController(ConversationList &list, ChatPage 
             [this](const QString &, int type, qint64 id) {
         remove(static_cast<ContactType>(type), id);
     });
+    connect(m_page.timeline(), &MessageTimeline::latestReached, this, &ConversationController::resume,
+            Qt::QueuedConnection);
     connect(&m_chat, &ChatPresenter::storageError, this, &ConversationController::storageError);
     bindContacts();
     bindGroups();
@@ -123,7 +125,7 @@ void ConversationController::remove(ContactType type, qint64 id)
 
 bool ConversationController::isChatPageVisible() const
 {
-    return m_page.isCurrent();
+    return m_page.canReadMessages();
 }
 
 bool ConversationController::isFriendMuted(qint64 uid) const
@@ -282,6 +284,7 @@ void ConversationController::bindContacts()
                 m_list.setAvatar(key, f.avatar, name);
             }
         }
+        m_chat.restoreUnread();
     });
     connect(&m_contacts, &ContactPresenter::profileReady, this,
             [this](const Protocol::FriendInfo &f) {
@@ -297,8 +300,7 @@ void ConversationController::bindContacts()
             [this](const Protocol::FriendSettingsResult &r) {
         if (r.ok)
         {
-            if (r.muted)
-                m_chat.clearUnread(ChatPresenter::conversationKey(ContactType::Friend, r.uid));
+            m_chat.refreshUnread(ContactType::Friend, r.uid);
             updateContactName(ContactType::Friend, r.uid, displayName(ContactType::Friend, r.uid));
         }
     });

@@ -151,11 +151,19 @@ enum class MessageType : quint32
     File_upload_result,     // 服务端 -> 客户端：全部到齐，落盘成功
     File_download,          // 客户端 -> 服务端：要一个文件
     File_download_chunk,    // 服务端 -> 客户端：分片下发
+    File_channel_ticket,    // 已登录的聊天连接申请一次性凭证
+    File_channel_bind,      // 独立 TLS 连接绑定文件通道
     /*   ...   */
 
     Count,              // 哨兵：新增类型必须加在 Count 之前，并同步 kMessageTypes
     Unknown = Count     // 解析不出类型时使用，不代表任何合法消息
 };
+
+inline bool isFileRequest(MessageType type)
+{
+    return type == MessageType::File_upload_begin || type == MessageType::File_upload_chunk
+        || type == MessageType::File_download;
+}
 
 // 消息类型 <-> 线上字符串 的唯一来源。
 // 新增 MessageType 时只需在这张表里加一行；漏加会被下面的 static_assert 在编译期拦下。
@@ -228,6 +236,8 @@ inline constexpr MessageTypeEntry kMessageTypes[] = {
     {MessageType::File_upload_result, "file_upload_result"},
     {MessageType::File_download, "file_download"},
     {MessageType::File_download_chunk, "file_download_chunk"},
+    {MessageType::File_channel_ticket, "file_channel_ticket"},
+    {MessageType::File_channel_bind, "file_channel_bind"},
 };
 
 static_assert(std::size(kMessageTypes) == static_cast<std::size_t>(MessageType::Count),
@@ -2135,12 +2145,14 @@ struct FileUploadBegin
 {
     QString name;
     qint64  size = 0;
+    QString sha256;
 
     QJsonObject toJson() const
     {
         QJsonObject obj;
         obj[Field::FILE_NAME] = name;
-        obj[Field::FILE_SIZE] = static_cast<double>(size);
+        obj[Field::FILE_SIZE] = size;
+        if (!sha256.isEmpty()) obj["sha256"] = sha256;
         return obj;
     }
 
@@ -2149,7 +2161,7 @@ struct FileUploadBegin
         if (!obj.contains(Field::FILE_NAME) || !obj[Field::FILE_NAME].isString())
             return std::nullopt;
         return FileUploadBegin{obj[Field::FILE_NAME].toString(),
-                               static_cast<qint64>(obj[Field::FILE_SIZE].toDouble())};
+                               obj[Field::FILE_SIZE].toInteger(), obj.value("sha256").toString()};
     }
 };
 
@@ -2158,6 +2170,7 @@ struct FileUploadBeginResult
     bool    ok = false;
     QString file_id;
     QString err;
+    int nextSeq = 0;
 
     QJsonObject toJson() const
     {
@@ -2165,6 +2178,7 @@ struct FileUploadBeginResult
         obj[Field::RES] = ok;
         obj[Field::FILE_ID] = file_id;
         obj[Field::ERR] = err;
+        obj["next_seq"] = nextSeq;
         return obj;
     }
 
@@ -2174,7 +2188,7 @@ struct FileUploadBeginResult
             return std::nullopt;
         return FileUploadBeginResult{obj[Field::RES].toBool(),
                                      obj[Field::FILE_ID].toString(),
-                                     obj[Field::ERR].toString()};
+                                     obj[Field::ERR].toString(), obj.value("next_seq").toInt()};
     }
 };
 
@@ -2237,11 +2251,15 @@ struct FileUploadResult
 struct FileDownload
 {
     QString file_id;
+    int startSeq = 0;
+    bool verify = false;
 
     QJsonObject toJson() const
     {
         QJsonObject obj;
         obj[Field::FILE_ID] = file_id;
+        if (verify) obj["verify"] = true;
+        if (startSeq) obj["start_seq"] = startSeq;
         return obj;
     }
 
@@ -2249,7 +2267,8 @@ struct FileDownload
     {
         if (!obj.contains(Field::FILE_ID) || !obj[Field::FILE_ID].isString())
             return std::nullopt;
-        return FileDownload{obj[Field::FILE_ID].toString()};
+        return FileDownload{obj[Field::FILE_ID].toString(), obj.value("start_seq").toInt(),
+                            obj.value("verify").toBool()};
     }
 };
 
@@ -2260,6 +2279,7 @@ struct FileDownloadChunk
     int     total = 0;
     bool    last = false;
     QString data;
+    QString sha256;
 
     QJsonObject toJson() const
     {
@@ -2269,6 +2289,7 @@ struct FileDownloadChunk
         obj[Field::TOTAL] = total;
         obj[Field::LAST] = last;
         obj[Field::DATA] = data;
+        if (!sha256.isEmpty()) obj["sha256"] = sha256;
         return obj;
     }
 
@@ -2283,6 +2304,7 @@ struct FileDownloadChunk
         c.total = obj[Field::TOTAL].toInt();
         c.last = obj[Field::LAST].toBool();
         c.data = obj[Field::DATA].toString();
+        c.sha256 = obj.value("sha256").toString();
         return c;
     }
 };

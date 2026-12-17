@@ -59,6 +59,8 @@ struct Scene
     {
         const Protocol::FileUploadBeginResult begin{true, id, {}};
         files.handleMessage({Type::File_upload_begin_result, requests.first().request_id, begin.toJson()});
+        QTRY_VERIFY(requests.size() > 1 && requests.last().type == Type::File_upload_chunk
+                    && requests.last().data.value(Field::LAST).toBool());
         const Protocol::FileUploadResult result{true, id, {}};
         files.handleMessage({Type::File_upload_result, {}, result.toJson()});
     }
@@ -68,6 +70,7 @@ struct Scene
 class AttachmentControllerTest : public QObject
 {
     Q_OBJECT
+    int m_account = 0;
     QTemporaryDir data{"attachments-XXXXXX"};
 
 private slots:
@@ -93,6 +96,7 @@ private slots:
         QFETCH(int, width);
         QFETCH(bool, asFile);
         Scene scene;
+        QVERIFY(scene.store.open(100 + ++m_account));
         scene.conversations->open(Peer::Friend, 7, "Alice");
         QSignalSpy uploaded(&scene.files, &FileTransferService::uploaded);
         QImage image(width, 8, QImage::Format_RGB32);
@@ -100,7 +104,7 @@ private slots:
         QGuiApplication::clipboard()->setImage(image);
         QTest::keyClick(scene.ui.editInput, Qt::Key_V, Qt::ControlModifier);
         QGuiApplication::clipboard()->clear();
-        QCOMPARE(scene.requests.size(), 1);
+        QTRY_COMPARE(scene.requests.size(), 1);
         scene.complete("photo");
         QCOMPARE(uploaded.size(), 1);
         const auto args = uploaded.first();
@@ -117,6 +121,7 @@ private slots:
     void largeImageKeepsSourceFile()
     {
         Scene scene;
+        QVERIFY(scene.store.open(100 + ++m_account));
         scene.conversations->open(Peer::Friend, 7, "Alice");
         QImage image(12, 1281, QImage::Format_RGB32);
         image.fill(Qt::green);
@@ -126,18 +131,24 @@ private slots:
         QVERIFY(source.open(QIODevice::ReadOnly));
         QSignalSpy uploaded(&scene.files, &FileTransferService::uploaded);
         scene.page->composer()->imageSubmitted(image, path);
-        QCOMPARE(scene.requests.size(), 1);
+        QTRY_COMPARE(scene.requests.size(), 1);
         scene.complete("original");
         QCOMPARE(uploaded.size(), 1);
         const auto meta = uploaded.first()[1].toJsonObject();
         QCOMPARE(meta["name"].toString(), QString("original.bmp"));
         QVERIFY(meta["as_file"].toBool());
-        QCOMPARE(uploaded.first()[2].toByteArray(), source.readAll());
+        QVERIFY(uploaded.first()[2].toByteArray().isEmpty());
+        QByteArray sent;
+        for (const auto &frame : scene.requests)
+            if (frame.type == Type::File_upload_chunk)
+                sent += QByteArray::fromBase64(frame.data.value(Field::DATA).toString().toLatin1());
+        QCOMPARE(sent, source.readAll());
     }
 
     void dropOnlyOnChatPage()
     {
         Scene scene;
+        QVERIFY(scene.store.open(100 + ++m_account));
         scene.conversations->open(Peer::Friend, 7, "Alice");
         QImage image(8, 8, QImage::Format_RGB32);
         image.fill(Qt::red);
@@ -162,13 +173,14 @@ private slots:
         QDropEvent drop(pos, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(&scene.window, &drop);
         QVERIFY(drop.isAccepted());
-        QCOMPARE(scene.requests.size(), 1);
+        QTRY_COMPARE(scene.requests.size(), 1);
         QCOMPARE(scene.requests.first().type, Type::File_upload_begin);
     }
 
     void switchDuringUpload()
     {
         Scene scene;
+        QVERIFY(scene.store.open(100 + ++m_account));
         QSignalSpy warning(scene.attachments, &AttachmentController::warning);
         QSignalSpy outgoing(&scene.messages, &MessageService::outgoingReady);
         const auto path = data.filePath("sample.txt");
@@ -180,7 +192,7 @@ private slots:
         QVERIFY(scene.requests.isEmpty());
         scene.conversations->open(Peer::Friend, 7, "Alice");
         scene.page->composer()->fileSelected(path);
-        QCOMPARE(scene.requests.size(), 1);
+        QTRY_COMPARE(scene.requests.size(), 1);
         scene.conversations->open(Peer::Group, 7, "Team");
         scene.complete("doc");
         QCOMPARE(warning.size(), 1);
@@ -191,16 +203,19 @@ private slots:
     void downloadUpdatesStore()
     {
         Scene scene;
-        QVERIFY(scene.store.open(101));
+        QVERIFY(scene.store.open(100 + ++m_account));
         auto &repo = scene.store.messageRepo;
         const QString body = R"({"id":"doc","name":"notes.txt","size":2})";
         QVERIFY(repo.saveMessage(0, 7, false, body, 1000, 1, "Alice", 2, 0, 7));
         scene.conversations->open(Peer::Friend, 7, "Alice");
         scene.page->timeline()->downloadRequested("doc", "notes.txt");
-        QCOMPARE(scene.requests.size(), 1);
+        QTRY_COMPARE(scene.requests.size(), 1);
         QCOMPARE(scene.requests.first().type, Type::File_download);
         Protocol::FileDownloadChunk part{"doc", 0, 1, true, "aGk="};
+        part.sha256 = QString::fromLatin1(QCryptographicHash::hash("hi", QCryptographicHash::Sha256).toHex());
         scene.files.handleMessage({Type::File_download_chunk, "1", part.toJson()});
+        QTRY_VERIFY(QFile::exists(LocalStore::downloadFilePath("doc", "notes.txt")));
+        QTRY_VERIFY(repo.messages(0, 7).value(0).file_downloaded);
         const auto rows = repo.messages(0, 7);
         QCOMPARE(rows.size(), 1);
         QVERIFY(rows.first().file_downloaded);

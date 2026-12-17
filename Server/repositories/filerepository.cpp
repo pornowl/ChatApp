@@ -9,6 +9,11 @@ bool create(const QString &id, qint64 owner, const QString &name, qint64 size, q
                     {id, owner, name, size, now}).isActive();
 }
 
+bool discardUpload(const QString &id)
+{
+    return Sql::run("DELETE FROM files WHERE file_id=?", {id}).isActive();
+}
+
 bool canDownload(const QString &fileId, qint64 userId)
 {
     const QString pattern = "%" + fileId + "%";

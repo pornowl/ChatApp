@@ -22,6 +22,7 @@
 #include "ui/chat/conversationlist.h"
 #include "attachmentcontroller.h"
 #include "services/filetransferservice.h"
+#include "net/filechannel.h"
 #include "ui/chat/searchpopup.h"
 #include "ui/chat/contactspanel.h"
 #include "ui/dialogs/addfrienddialog.h"
@@ -178,16 +179,26 @@ void MainWindow::setupChatComponents()
 
 void MainWindow::setupAttachments(MessageRenderer *renderer)
 {
-    auto *files = new FileTransferService(senderFor(m_sc), this);
-    connect(m_sc, &ChatClient::messageReceived, files, &FileTransferService::handleMessage);
-    connect(m_sc, &ChatClient::connectionLost, files, &FileTransferService::cancelAll);
+    auto *channel = new FileChannel(m_sc, this);
+    auto *files = new FileTransferService([channel](Protocol::MessageType type, const QJsonObject &data) {
+        return channel->send(type, data);
+    }, channel);
+    files->setPendingBytes([channel] { return channel->pendingBytes(); });
+    connect(files, &FileTransferService::readPaused, channel, &FileChannel::setReadPaused);
+    connect(channel, &FileChannel::messageReceived, files, &FileTransferService::handleMessage);
+    connect(channel, &FileChannel::interrupted, files, &FileTransferService::suspendTransfers);
+    connect(channel, &FileChannel::retryAvailable, files, &FileTransferService::resumeTransfers);
+    connect(m_sc, &ChatClient::sessionExpired, files, &FileTransferService::cancelAll);
     connect(renderer, &MessageRenderer::imageRequested, files, &FileTransferService::downloadImage);
     auto *attachments = new AttachmentController(this, *m_page, *m_conversations, *files, m_store.messageRepo);
     connect(attachments, &AttachmentController::storageError, this, &MainWindow::showStorageError);
     connect(renderer, &MessageRenderer::storageError, this, &MainWindow::showStorageError);
     connect(attachments, &AttachmentController::warning, this,
             [this](const QString &title, const QString &reason) {
-        QMessageBox::warning(this, title, reason);
+        auto *warning = new QMessageBox(QMessageBox::Warning, title, reason, QMessageBox::Ok, this);
+        warning->setModal(false);
+        warning->setAttribute(Qt::WA_DeleteOnClose);
+        warning->show();
     });
 }
 

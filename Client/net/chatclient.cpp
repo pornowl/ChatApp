@@ -107,36 +107,59 @@ ChatClient::ChatClient(QObject *parent)
         scheduleReconnect();
     });
 
-    connect(this, &QSslSocket::readyRead, this, [this]()
-    {
-        m_buffer.append(readAll());
-        while (true)
-        {
-            QByteArray payload;
-            const auto result = Protocol::readMsgFromBuffer(m_buffer, payload);
+    setReadBufferSize(2 * 1024 * 1024);
+    connect(this, &QSslSocket::readyRead, this, &ChatClient::scheduleIncoming);
+}
 
-            if (result == Protocol::MsgReadResult::Incomplete)
-                break;
+void ChatClient::setTransferReadPaused(bool paused)
+{
+    m_readPaused = paused;
+    if (!paused)
+        scheduleIncoming();
+}
 
-            if (result == Protocol::MsgReadResult::Invalid)
-            {
-                qWarning() << "非法消息，断开服务器连接";
-                closeConnection();
-                break;
-            }
-
-            Protocol::MessageData message;
-            if (!Protocol::deserializeMessage(payload, message))
-            {
-                qWarning() << "JSON 解析失败，断开服务器连接";
-                closeConnection();
-                break;
-            }
-
-            handleLoginMessage(message);
-            emit messageReceived(message);
-        }
+void ChatClient::scheduleIncoming()
+{
+    if (m_readPaused || m_readScheduled)
+        return;
+    m_readScheduled = true;
+    QTimer::singleShot(0, this, [this] {
+        m_readScheduled = false;
+        processIncoming();
     });
+}
+
+void ChatClient::processIncoming()
+{
+    // 先消费已有的完整帧。每轮最多解析一片附件，让出事件循环处理输入和绘制。
+    for (int i = 0; i < 32 && !m_readPaused; ++i)
+    {
+        QByteArray payload;
+        const auto result = Protocol::readMsgFromBuffer(m_buffer, payload);
+        if (result == Protocol::MsgReadResult::Incomplete)
+        {
+            if (!bytesAvailable())
+                return;
+            const auto bytes = read(256 * 1024);
+            if (bytes.isEmpty())
+                return;
+            m_buffer.append(bytes);
+            continue;
+        }
+
+        Protocol::MessageData message;
+        if (result == Protocol::MsgReadResult::Invalid || !Protocol::deserializeMessage(payload, message))
+        {
+            qWarning() << "非法消息，断开服务器连接";
+            closeConnection();
+            return;
+        }
+        handleLoginMessage(message);
+        emit messageReceived(message);
+        if (message.type == Protocol::MessageType::File_download_chunk)
+            break;
+    }
+    scheduleIncoming();
 }
 
 ChatClient::~ChatClient() = default;
@@ -185,6 +208,15 @@ void ChatClient::loadTlsConfiguration()
     }
 
     setSslConfiguration(config);
+}
+
+void ChatClient::connectToEndpoint(const QString &host, quint16 port)
+{
+    if (state() != QAbstractSocket::UnconnectedState)
+        return;
+    m_server_ip = host;
+    m_server_port = port;
+    connectToServer();
 }
 
 void ChatClient::connectToServer()
@@ -331,6 +363,7 @@ QString ChatClient::sendMessage(const Protocol::MessageType type, const QJsonObj
     if (frame.isEmpty())
         return QString();
 
-    write(frame);
+    if (write(frame) != frame.size())
+        return {};
     return msg.request_id;
 }

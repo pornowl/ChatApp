@@ -35,6 +35,7 @@ add_library(ChatServices STATIC
     services/groupservice.h services/groupservice.cpp services/groupservice_admin.cpp
     services/profileservice.h services/profileservice.cpp
     services/fileservice.h services/fileservice.cpp
+    services/filechannelservice.h services/filechannelservice.cpp
     ratelimiter.h ratelimiter.cpp
     fileioworker.h fileioworker.cpp
 )
@@ -58,12 +59,29 @@ if(BUILD_TESTING)
     target_link_libraries(ChatServicesTest PRIVATE ChatServices Qt6::Test)
     add_test(NAME ChatServicesTest COMMAND ChatServicesTest)
 
-    foreach(target IN ITEMS MessageIdempotencyTest GroupMessageIdempotencyTest ServerDeliveryTest ServerDatabaseFailureTest)
+    foreach(target IN ITEMS MessageIdempotencyTest GroupMessageIdempotencyTest ServerDeliveryTest ServerDatabaseFailureTest ServerFileStreamingTest)
         string(TOLOWER "${target}" source)
         add_executable(${target} tests/${source}.cpp tests/idempotencyfixture.h)
         target_link_libraries(${target} PRIVATE ChatServices Qt6::Test)
         add_test(NAME ${target} COMMAND ${target})
     endforeach()
+
+    find_package(Qt6 REQUIRED COMPONENTS Gui)
+    set(CLIENT_TRANSFER_SOURCES
+        ../Client/services/filetransferservice.h ../Client/services/filetransferservice.cpp
+        ../Client/services/filetransferworker.h ../Client/services/filetransferworker.cpp)
+    add_executable(FileResumeTest tests/fileresumetest.cpp ${CLIENT_TRANSFER_SOURCES})
+    target_include_directories(FileResumeTest PRIVATE ../Client/services)
+    target_link_libraries(FileResumeTest PRIVATE ChatServices Qt6::Test Qt6::Gui)
+    add_test(NAME FileResumeTest COMMAND FileResumeTest)
+
+    add_executable(FileChannelTest tests/filechanneltest.cpp chatserver.h chatserver.cpp ${CLIENT_TRANSFER_SOURCES}
+        ../Client/net/chatclient.h ../Client/net/chatclient.cpp
+        ../Client/net/filechannel.h ../Client/net/filechannel.cpp)
+    target_include_directories(FileChannelTest PRIVATE ../Client/net ../Client/services)
+    target_link_libraries(FileChannelTest PRIVATE ChatServices Qt6::Test Qt6::Gui)
+    set_target_properties(FileChannelTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests")
+    add_test(NAME FileChannelTest COMMAND FileChannelTest)
 
     add_executable(ServerRepositoryTest tests/serverrepositorytest.cpp)
     target_link_libraries(ServerRepositoryTest PRIVATE ServerStorage Qt6::Test)

@@ -154,11 +154,11 @@ void MessageTimeline::markDownloaded(const QString &id)
         bubble->setFileDownloaded();
 }
 
-void MessageTimeline::showDownloadedImage(const QString &id, const QByteArray &bytes)
+void MessageTimeline::showDownloadedImage(const QString &id, const QImage &image)
 {
     // 自己发给自己的图片可能同时对应左右两个气泡。
     for (auto *bubble : m_image_bubbles.values(id))
-        bubble->setImageBytes(bytes);
+        bubble->setImage(image);
 }
 
 void MessageTimeline::clear()

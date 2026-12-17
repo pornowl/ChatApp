@@ -16,9 +16,9 @@
 #include <QSslSocket>
 #include <QTimer>
 
-ChatServer::ChatServer(QObject *parent) : QSslServer(parent), m_services(*this)
+ChatServer::ChatServer(QObject *parent, quint16 port) : QSslServer(parent), m_services(*this)
 {
-    initServer();   // 构造时初始化
+    initServer(port);   // 构造时初始化
 
     m_services.files.start(m_data_dir);
     loadLimits();
@@ -138,7 +138,7 @@ bool ChatServer::setupTls()
     return true;
 }
 
-void ChatServer::initServer()
+void ChatServer::initServer(quint16 port)
 {
     // 数据库放 %APPDATA%\MyChat\ChatServer：安装目录只读也能跑
     // 设了 MYCHAT_DATA_DIR 就用它（便携模式 / 测试用）
@@ -157,7 +157,7 @@ void ChatServer::initServer()
         return;
 
     // 启动监听
-    if (!listen(QHostAddress::AnyIPv4, 8888))
+    if (!listen(port ? QHostAddress::AnyIPv4 : QHostAddress::LocalHost, port))
     {
         LOG_CRITICAL() << "服务器监听失败:" << errorString();
         return;
@@ -193,7 +193,10 @@ void ChatServer::closeConnection(QTcpSocket *sc)
             went_offline = true;
         }
 
+        auto *fileSocket = m_services.channels.detach(sc);
         m_clients.erase(it);
+        if (fileSocket)
+            closeConnection(fileSocket);
 
         if (went_offline)
             m_services.profile.broadcastPresence(user_id, false);
@@ -309,6 +312,9 @@ void ChatServer::housekeeping()
 
         for (auto it = m_clients.constBegin(); it != m_clients.constEnd(); ++it)
         {
+            const auto file = m_clients.constFind(it->fileSocket);
+            if (file != m_clients.cend() && now - file->m_last_activity_ms <= timeout_ms)
+                continue;
             if (now - it.value().m_last_activity_ms > timeout_ms)
                 idle.append(it.key());
         }
@@ -329,19 +335,26 @@ void ChatServer::housekeeping()
 void ChatServer::readPendingMessages(QTcpSocket *sc)
 {
     auto it = m_clients.find(sc);
-    if (it == m_clients.end())
+    if (it == m_clients.end() || it->readScheduled)
         return;
 
     it->m_last_activity_ms = QDateTime::currentMSecsSinceEpoch();
-    it->input.append(sc->readAll());
-
+    // 文件分片每轮只处理一帧，避免连续大包占满服务器事件循环。
     // 消息处理可能关闭连接，每轮重新获取会话。
     while ((it = m_clients.find(sc)) != m_clients.end())
     {
         Protocol::MessageData message;
         const auto result = it->input.next(message);
         if (result == Protocol::MsgReadResult::Incomplete)
-            return;
+        {
+            if (!sc->bytesAvailable())
+                return;
+            const auto bytes = sc->read(256 * 1024);
+            if (bytes.isEmpty())
+                return;
+            it->input.append(bytes);
+            continue;
+        }
         if (result == Protocol::MsgReadResult::Invalid)
         {
             LOG_DEBUG() << "非法消息，断开客户端连接";
@@ -349,6 +362,17 @@ void ChatServer::readPendingMessages(QTcpSocket *sc)
             return;
         }
         handleMessage(sc, message);
+        if (message.type == Protocol::MessageType::File_upload_chunk && connected(sc))
+        {
+            session(sc).readScheduled = true;
+            QTimer::singleShot(0, sc, [this, sc] {
+                if (!connected(sc))
+                    return;
+                session(sc).readScheduled = false;
+                readPendingMessages(sc);
+            });
+            return;
+        }
     }
 }
 
@@ -356,5 +380,9 @@ void ChatServer::handleMessage(QTcpSocket *sc, const Protocol::MessageData &msg)
 {
     MessageScope scope(Protocol::typeToString(msg.type));
 
-    RequestDispatcher<ServerServices>::dispatch(m_services, sc, msg);
+    const auto action = m_services.channels.route(sc, msg);
+    if (action == FileChannelService::Action::Disconnect)
+        return closeConnection(sc);
+    if (action == FileChannelService::Action::Dispatch)
+        RequestDispatcher<ServerServices>::dispatch(m_services, sc, msg);
 }

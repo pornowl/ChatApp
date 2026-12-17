@@ -21,6 +21,14 @@ int tokenTtlSeconds()
     return qBound(1, configured, 30 * 24 * 3600);
 }
 
+QString sqlError(const QSqlQuery &q)
+{
+    return q.lastError().text();
+}
+}   // namespace
+
+namespace TokenStore
+{
 QString generateToken()
 {
     QByteArray bytes(kTokenBytes, '\0');
@@ -35,14 +43,6 @@ QString generateToken()
     return QString::fromLatin1(bytes.toHex());
 }
 
-QString sqlError(const QSqlQuery &q)
-{
-    return q.lastError().text();
-}
-}   // namespace
-
-namespace TokenStore
-{
 QString hash(const QString &token)
 {
     return QString::fromLatin1(

@@ -9,11 +9,11 @@ class ChatServer : public QSslServer, private SessionGateway
 {
     Q_OBJECT
 public:
-    explicit ChatServer(QObject *parent = nullptr);
+    explicit ChatServer(QObject *parent = nullptr, quint16 port = 8888);
     bool isReady() const { return m_tls_ready && isListening(); }
 
 private:
-    void initServer();
+    void initServer(quint16 port);
     void loadLimits();
     bool setupTls();
     void handleNewClient();

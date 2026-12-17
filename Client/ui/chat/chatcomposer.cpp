@@ -6,7 +6,6 @@
 #include <QFileDialog>
 #include <QGridLayout>
 #include <QKeyEvent>
-#include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
 #include <QScrollArea>
@@ -76,14 +75,7 @@ void ChatComposer::chooseImage()
     if (path.isEmpty())
         return;
 
-    QImage img(path);
-    if (img.isNull())
-    {
-        QMessageBox::warning(m_input, QStringLiteral("发送图片"), QStringLiteral("这个文件读不出来"));
-        return;
-    }
-
-    emit imageSubmitted(img, path);
+    emit imageSubmitted({}, path);
 }
 
 bool ChatComposer::eventFilter(QObject *watched, QEvent *event)

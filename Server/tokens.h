@@ -11,6 +11,7 @@ bool ensureSchema(QString &err);
 bool issue(qint64 user_id, QString &token, QString &err);
 bool rotate(const QString &old_token, qint64 &user_id, QString &new_token, QString &err);
 void cleanupExpired();
+QString generateToken();
 QString hash(const QString &token);
 }
 

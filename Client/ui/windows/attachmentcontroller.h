@@ -25,7 +25,7 @@ protected:
 
 private:
     void sendImage(const QImage &image, const QString &sourcePath);
-    void finishUpload(const QString &conversation, const QJsonObject &meta, const QByteArray &bytes);
+    void finishUpload(const QString &conversation, const QJsonObject &meta);
     void finishDownload(const QString &id, const QString &path);
 
     ChatPage &m_page;

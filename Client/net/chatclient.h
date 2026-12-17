@@ -20,11 +20,16 @@ public:
     ~ChatClient() override;
 
     void connectToServer();
+    void connectToEndpoint(const QString &host, quint16 port);
+    QString serverHost() const { return m_server_ip; }
+    quint16 serverPort() const { return m_server_port; }
     void closeConnection();
+    void setTransferReadPaused(bool paused);
 
     // 登录成功后由 LoginWindow 调用；token 用于断线重连
     void setSession(const QString &account, const QString &token);
     void clearSession();
+    bool sessionReady() const { return hasSession() && isEncrypted() && !m_reconnecting; }
     bool hasSession() const { return m_logged_in && !m_token.isEmpty(); }
 
     // 发送消息；返回本次请求的 request_id。重试时传入同一个 request_id，
@@ -40,6 +45,8 @@ signals:
     void connectionError(const QString &message);
 
 private:
+    void processIncoming();
+    void scheduleIncoming();
     void loadTlsConfiguration();
     void scheduleReconnect();
     void sendTokenLogin();
@@ -50,6 +57,8 @@ private:
     QString m_server_ip;
     quint16 m_server_port = 8888;
     QByteArray m_buffer;
+    bool m_readPaused = false;
+    bool m_readScheduled = false;
 
     QTimer m_reconnect_timer;
     QString m_account;

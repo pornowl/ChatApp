@@ -1,12 +1,19 @@
 #pragma once
 
 #include "messagestream.h"
+#include <QDeadlineTimer>
 #include <QHash>
 #include <QTcpSocket>
 
 struct ClientInfo
 {
     MessageStream input;
+    // 只有聊天连接进入在线用户表。任一连接关闭时同步解除双向关联。
+    QTcpSocket *fileOwner = nullptr;
+    QTcpSocket *fileSocket = nullptr;
+    QString fileTicketHash;
+    QDeadlineTimer fileTicketExpiry;
+    bool readScheduled = false;
     qint64 m_user_id = 0;   // 唯一身份（users.user_id），路由消息只认它
     QString m_account;      // 账号：只是展示快照，用户改名后会过期
     QString m_nickname;     // 昵称：同上

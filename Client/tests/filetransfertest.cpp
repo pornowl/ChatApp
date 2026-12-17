@@ -17,6 +17,8 @@ class FileTransferTest : public QObject
     void chunk(QString request, QString id, int seq, bool last, QByteArray bytes)
     {
         Protocol::FileDownloadChunk part{id, seq, 2, last, QString::fromLatin1(bytes.toBase64())};
+        if (id == "f" && seq == 0)
+            part.sha256 = QString::fromLatin1(QCryptographicHash::hash("abcd", QCryptographicHash::Sha256).toHex());
         service.handleMessage({Type::File_download_chunk, request, part.toJson()});
     }
 
@@ -42,7 +44,7 @@ private slots:
         service.handleMessage({Type::File_upload_begin_result, "old", begin.toJson()});
         QCOMPARE(sent.size(), 1);
         service.handleMessage({Type::File_upload_begin_result, "1", begin.toJson()});
-        QCOMPARE(sent.size(), 3);
+        QTRY_COMPARE(sent.size(), 3);
         QByteArray received;
         for (int i = 1; i <= 2; ++i)
         {
@@ -75,21 +77,21 @@ private slots:
         service.downloadFile("f", path);
         service.downloadImage("i");
         service.downloadImage("i");
-        QCOMPARE(sent.size(), 2);
+        QTRY_COMPARE(sent.size(), 2);
         chunk("1", "f", 0, false, "ab");
         QVERIFY(!QFile::exists(path));
         chunk("2", "i", 0, false, "img");
         chunk("1", "f", 1, true, "cd");
         chunk("2", "i", 1, true, "data");
-        QCOMPARE(images.size(), 1);
+        QTRY_COMPARE(images.size(), 1);
         QCOMPARE(images.first()[1].toByteArray(), QByteArray("imgdata"));
-        QCOMPARE(files.size(), 1);
+        QTRY_COMPARE(files.size(), 1);
         QFile file(path);
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), QByteArray("abcd"));
         service.downloadFile("f", path);
-        QCOMPARE(files.size(), 2);
-        QCOMPARE(sent.size(), 2);
+        QTRY_COMPARE(files.size(), 2);
+        QTRY_COMPARE(sent.size(), 2);
     }
 
     void interruptedTransfersCanRestart()
@@ -100,20 +102,22 @@ private slots:
         QVERIFY(sent.isEmpty());
         service.uploadBytes("chat", "a", "data", false);
         service.downloadImage("i");
+        QTRY_COMPARE(sent.size(), 2);
         chunk("2", "i", 0, false, "old");
         service.cancelAll();
         QCOMPARE(errors.size(), 2);
         service.uploadBytes("chat", "a", "new", false);
         service.downloadImage("i");
-        QCOMPARE(sent.size(), 4);
+        QTRY_COMPARE(sent.size(), 4);
         chunk("2", "i", 1, true, "late");
         QVERIFY(images.isEmpty());
         chunk("4", "i", 1, true, "out of order");
         QCOMPARE(errors.size(), 3);
         service.downloadImage("i");
+        QTRY_COMPARE(sent.size(), 5);
         chunk("5", "i", 0, false, "new");
         chunk("5", "i", 1, true, "image");
-        QCOMPARE(images.size(), 1);
+        QTRY_COMPARE(images.size(), 1);
         QCOMPARE(images.first()[1].toByteArray(), QByteArray("newimage"));
     }
 };

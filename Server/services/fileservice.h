@@ -3,6 +3,7 @@
 #include "sessiongateway.h"
 class FileIoWorker;
 class QThread;
+class QTimer;
 
 class FileService : public QObject
 {
@@ -19,18 +20,20 @@ public:
 
 signals:
     // 主线程 -> 文件工作线程
+    void prepareUpload(const QString &id, const QString &path, qint64 owner, qint64 size, const QString &digest);
     void requestWriteUploadChunk(const QString &file_id, const QString &path,
-                                 const QString &base64, bool last);
+                                 const QString &base64, bool last, int seq, qint64 expectedSize);
     void requestAbortUpload(const QString &file_id);
     void requestReadDownloadChunk(const QString &request_key, const QString &file_id,
-                                  const QString &path, qint64 offset, int seq, int total);
+                                  const QString &path, qint64 offset, int seq, int total, bool verify);
 
 private:
+    void onUploadPrepared(const QString &id, int seq);
     void onUploadFinished(const QString &file_id, bool ok, const QString &err);
     void pumpDownload(const QString &request_key);
     void onDownloadChunkReady(const QString &request_key, const QString &file_id,
                               int seq, int total, bool last,
-                              const QString &base64, qint64 next_offset);
+                              const QString &base64, qint64 next_offset, const QString &digest);
     void onDownloadFailed(const QString &request_key, const QString &err);
 
     SessionGateway &m_gateway;
@@ -41,6 +44,10 @@ private:
         QTcpSocket *socket = nullptr;
         QString file_id;
         QString path;
+        qint64 expectedSize = 0;
+        int nextSeq = 0;
+        QString requestId;
+        QTimer *timer = nullptr;
         bool last_received = false;
     };
 
@@ -55,6 +62,7 @@ private:
         int seq = 0;
         int total = 0;
         bool in_flight = false;
+        bool verify = false;
     };
 
     QHash<QString, UploadSession> m_uploads;     // file_id -> 上传会话

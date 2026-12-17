@@ -6,5 +6,6 @@
 namespace FileRepository {
 
 bool create(const QString &id, qint64 owner, const QString &name, qint64 size, qint64 now);
+bool discardUpload(const QString &id);
 bool canDownload(const QString &fileId, qint64 userId);
 }

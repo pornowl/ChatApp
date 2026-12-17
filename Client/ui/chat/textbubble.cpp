@@ -325,6 +325,11 @@ void TextBubble::setImageBytes(const QByteArray &raw)
 {
     QImage img;
     img.loadFromData(raw);
+    setImage(img);
+}
+
+void TextBubble::setImage(const QImage &img)
+{
     if (img.isNull())
         return;
 

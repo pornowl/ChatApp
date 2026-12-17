@@ -81,6 +81,11 @@ set(CHAT_COMPONENT_SOURCES
     ui/chat/chatitem.h ui/chat/chatitem.cpp ui/chat/chatitem.ui
 )
 
+set(FILE_TRANSFER_SOURCES
+    services/filetransferservice.h services/filetransferservice.cpp
+    services/filetransferworker.h services/filetransferworker.cpp
+)
+
 set(CHAT_PAGE_SOURCES
     ui/windows/attachmentcontroller.h ui/windows/attachmentcontroller.cpp
     ui/windows/conversationcontroller.h ui/windows/conversationcontroller.cpp
@@ -88,7 +93,7 @@ set(CHAT_PAGE_SOURCES
     ui/windows/chatpage.h ui/windows/chatpage.cpp
     ${CHAT_COMPONENT_SOURCES}
     ${MESSAGE_WIDGET_SOURCES}
-    services/filetransferservice.h services/filetransferservice.cpp
+    ${FILE_TRANSFER_SOURCES}
     presenters/chatpresenter.h presenters/chatpresenter.cpp
     services/messagestatemachine.h
     services/messageservice.h services/messageservice.cpp
@@ -106,6 +111,7 @@ set(MAIN_WINDOW_SOURCES
     ui/chat/connectionstatusbar.h ui/chat/connectionstatusbar.cpp
     ${DIALOG_SOURCES}
     net/chatclient.h net/chatclient.cpp
+    net/filechannel.h net/filechannel.cpp
     resources.qrc
     ui/windows/mainwindow.h ui/windows/mainwindow.cpp
     ui/chat/contactspanel.h ui/chat/contactspanel.cpp
@@ -221,12 +227,20 @@ if(BUILD_TESTING)
     target_link_libraries(MessageRetryTest PRIVATE Qt6::Test)
     add_test(NAME MessageRetryTest COMMAND MessageRetryTest)
 
+    add_executable(FileStreamingTest tests/filestreamingtest.cpp ${FILE_TRANSFER_SOURCES})
+    target_include_directories(FileStreamingTest PRIVATE ${CMAKE_SOURCE_DIR}/Common services)
+    target_link_libraries(FileStreamingTest PRIVATE Qt6::Test Qt6::Widgets)
+    add_test(NAME FileStreamingTest COMMAND FileStreamingTest -platform offscreen)
+    if(WIN32 AND IS_DIRECTORY "$ENV{SystemRoot}/Fonts")
+        set_tests_properties(FileStreamingTest PROPERTIES ENVIRONMENT "QT_QPA_FONTDIR=$ENV{SystemRoot}/Fonts")
+    endif()
+
     add_executable(FileTransferTest
         tests/filetransfertest.cpp
-        services/filetransferservice.h services/filetransferservice.cpp
+        ${FILE_TRANSFER_SOURCES}
     )
     target_include_directories(FileTransferTest PRIVATE ${CMAKE_SOURCE_DIR}/Common services)
-    target_link_libraries(FileTransferTest PRIVATE Qt6::Test)
+    target_link_libraries(FileTransferTest PRIVATE Qt6::Test Qt6::Gui)
     add_test(NAME FileTransferTest COMMAND FileTransferTest)
 
     add_executable(MessageServiceTest

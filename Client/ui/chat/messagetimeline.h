@@ -4,6 +4,7 @@
 #include <QHash>
 #include <QTimer>
 
+class QImage;
 class TextBubble;
 class QScrollArea;
 class QVBoxLayout;
@@ -28,7 +29,7 @@ public:
     void showFailure(const QString &request, const QString &reason);
     void showState(qint64 id, int state);
     void showSent(const QString &requestId, qint64 serverId, int state);
-    void showDownloadedImage(const QString &id, const QByteArray &bytes);
+    void showDownloadedImage(const QString &id, const QImage &image);
     void markDownloaded(const QString &id);
 
 signals:

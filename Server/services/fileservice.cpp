@@ -1,14 +1,13 @@
 // 文件服务：上传/下载会话、文件流控、断线清理。
 #include "fileservice.h"
+#include "messagewriteerror.h"
 #include "repositories/filerepository.h"
 #include "logger.h"
 #include "servermetrics.h"
 #include "fileioworker.h"
 
 #include <QDateTime>
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
+#include <QSslSocket>
 #include <QThread>
 #include <QTimer>
 #include <QUuid>
@@ -18,11 +17,7 @@ FileService::~FileService()
     if (m_file_thread)
     {
         m_file_thread->quit();
-        if (!m_file_thread->wait(5000))
-        {
-            m_file_thread->terminate();
-            m_file_thread->wait();
-        }
+        m_file_thread->wait();
     }
 
     // worker 由 QThread::finished -> deleteLater 负责释放
@@ -44,6 +39,9 @@ void FileService::start(const QString &directory)
     connect(m_file_thread, &QThread::finished,
             m_file_worker, &QObject::deleteLater);
 
+    connect(this, &FileService::prepareUpload, m_file_worker, &FileIoWorker::prepareUpload);
+    connect(m_file_worker, &FileIoWorker::uploadPrepared, this, &FileService::onUploadPrepared);
+    connect(m_file_thread, &QThread::started, m_file_worker, [dir = filesDir()] { PartialFile::prune(dir); });
     connect(this, &FileService::requestWriteUploadChunk,
             m_file_worker, &FileIoWorker::writeUploadChunk, Qt::QueuedConnection);
     connect(this, &FileService::requestAbortUpload,
@@ -73,14 +71,12 @@ void FileService::handleFileUploadBeginMsg(QTcpSocket *sc, const Protocol::Messa
 
     Protocol::FileUploadBeginResult res;
 
-    constexpr qint64 kMaxFileSize = 50LL * 1024 * 1024;   // 50MB
-
-    if (!req || me <= 0)
+    if (!req || me <= 0 || (!req->sha256.isEmpty() && !PartialFile::validDigest(req->sha256)))
     {
         res.ok = false;
         res.err = QStringLiteral("请求格式非法");
     }
-    else if (req->size <= 0 || req->size > kMaxFileSize)
+    else if (req->size <= 0 || req->size > PartialFile::MaxBytes)
     {
         res.ok = false;
         res.err = QStringLiteral("文件大小不合法（上限 50MB）");
@@ -96,14 +92,27 @@ void FileService::handleFileUploadBeginMsg(QTcpSocket *sc, const Protocol::Messa
         }
         else
         {
-            QDir().mkpath(filesDir());
-
             UploadSession session;
             session.user_id = me;
             session.socket = sc;
             session.file_id = id;
             session.path = filesDir() + QStringLiteral("/") + id;
+            session.expectedSize = req->size;
+            session.timer = new QTimer(this);
+            session.timer->setSingleShot(true);
+            connect(session.timer, &QTimer::timeout, this, [this, id] {
+                onUploadFinished(id, false, tr("上传超时"));
+            });
+            session.timer->start(120000);
+            session.requestId = msg.request_id;
+            if (!req->sha256.isEmpty())
+                session.nextSeq = -1;
             m_uploads.insert(id, session);
+            if (session.nextSeq < 0)
+            {
+                emit prepareUpload(id, session.path, me, req->size, req->sha256);
+                return;
+            }
 
             res.ok = true;
             res.file_id = id;
@@ -117,6 +126,32 @@ void FileService::handleFileUploadBeginMsg(QTcpSocket *sc, const Protocol::Messa
     m_gateway.sendMessage(sc, out);
 }
 
+void FileService::onUploadPrepared(const QString &id, int seq)
+{
+    auto it = m_uploads.find(id);
+    if (it == m_uploads.end())
+        return;
+    auto *socket = it->socket;
+    const auto request = it->requestId;
+    it->nextSeq = seq;
+    Protocol::FileUploadBeginResult res;
+    if (seq < 0)
+    {
+        it->timer->stop();
+        it->timer->deleteLater();
+        m_uploads.erase(it);
+        FileRepository::discardUpload(id);
+        res.err = tr("无法打开续传文件，请稍后重试");
+    }
+    else
+    {
+        res.ok = true;
+        res.file_id = id;
+        res.nextSeq = seq;
+    }
+    m_gateway.sendMessage(socket, {Protocol::MessageType::File_upload_begin_result, request, res.toJson()});
+}
+
 void FileService::handleFileUploadChunkMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
 {
     auto chunk = Protocol::FileUploadChunk::fromJson(msg.data);
@@ -127,11 +162,16 @@ void FileService::handleFileUploadChunkMsg(QTcpSocket *sc, const Protocol::Messa
     if (it == m_uploads.end() || it->socket != sc || it->last_received)
         return;
 
-    // 同一文件的分片按到达顺序转给文件线程；最后由它 rename 并回报结果
+    if (it->nextSeq < 0 || chunk->seq != it->nextSeq)
+        return onUploadFinished(chunk->file_id, false, tr("上传分片顺序错误"));
+    ++it->nextSeq;
+    it->last_received = chunk->last;
     if (chunk->last)
-        it->last_received = true;
-
-    emit requestWriteUploadChunk(chunk->file_id, it->path, chunk->data, chunk->last);
+        it->timer->stop();
+    else
+        it->timer->start();
+    emit requestWriteUploadChunk(chunk->file_id, it->path, chunk->data, chunk->last,
+                                 chunk->seq, it->expectedSize);
 }
 
 void FileService::onUploadFinished(const QString &file_id, bool ok, const QString &err)
@@ -142,7 +182,14 @@ void FileService::onUploadFinished(const QString &file_id, bool ok, const QStrin
 
     QTcpSocket *socket = it->socket;
     const qint64 owner_id = it->user_id;
+    it->timer->stop();
+    it->timer->deleteLater();
     m_uploads.erase(it);
+    if (!ok)
+    {
+        emit requestAbortUpload(file_id);
+        FileRepository::discardUpload(file_id);
+    }
 
     if (!socket || !m_gateway.connected(socket))
         return;
@@ -170,23 +217,18 @@ void FileService::handleFileDownloadMsg(QTcpSocket *sc, const Protocol::MessageD
     if (!req || me <= 0)
         return;
 
-    // 权限：上传者自己，或者这条 file_id 出现在我能看到的会话消息里
-    const bool allowed = FileRepository::canDownload(req->file_id, me);
-
-    if (QUuid(req->file_id).isNull())
-    {
-        LOG_DEBUG() << "非法 file_id:" << req->file_id;
-        return;
-    }
+    // 读盘交给工作线程，拒绝请求时及时通知客户端释放下载名额。
+    if (QUuid(req->file_id).isNull() || !FileRepository::canDownload(req->file_id, me))
+        return reportOperationError(m_gateway, sc, msg.request_id, tr("文件不可用或无权下载"));
 
     const QString path = filesDir() + QStringLiteral("/") + req->file_id;
-    if (!allowed || !QFileInfo::exists(path))
-    {
-        LOG_DEBUG() << "拒绝下载:" << req->file_id << " user" << me;
-        return;
-    }
-
+    if (req->startSeq < 0 || req->startSeq > PartialFile::MaxBytes / PartialFile::ChunkBytes
+        || (req->startSeq && !req->verify))
+        return reportOperationError(m_gateway, sc, msg.request_id, tr("下载起点无效"));
     DownloadSession session;
+    session.seq = req->startSeq;
+    session.offset = qint64(req->startSeq) * PartialFile::ChunkBytes;
+    session.verify = req->verify;
     session.user_id = me;
     session.socket = sc;
     session.request_id = msg.request_id;
@@ -222,7 +264,8 @@ void FileService::pumpDownload(const QString &request_key)
         return;
 
     // 慢客户端：等 Qt 把写缓冲排空，避免内存无限增长
-    if (it->socket->bytesToWrite() > 1024 * 1024)
+    const auto *tls = qobject_cast<QSslSocket *>(it->socket);
+    if (it->socket->bytesToWrite() + (tls ? tls->encryptedBytesToWrite() : 0) > 1024 * 1024)
     {
         QTimer::singleShot(20, this, [this, request_key]() { pumpDownload(request_key); });
         return;
@@ -230,12 +273,12 @@ void FileService::pumpDownload(const QString &request_key)
 
     it->in_flight = true;
     emit requestReadDownloadChunk(request_key, it->file_id, it->path,
-                                  it->offset, it->seq, it->total);
+                                  it->offset, it->seq, it->total, it->verify);
 }
 
 void FileService::onDownloadChunkReady(const QString &request_key, const QString &file_id,
                                       int seq, int total, bool last,
-                                      const QString &base64, qint64 next_offset)
+                                      const QString &base64, qint64 next_offset, const QString &digest)
 {
     auto it = m_downloads.find(request_key);
     if (it == m_downloads.end())
@@ -261,30 +304,32 @@ void FileService::onDownloadChunkReady(const QString &request_key, const QString
     chunk.total = total;
     chunk.last = last;
     chunk.data = base64;
+    chunk.sha256 = digest;
 
     Protocol::MessageData out;
     out.type = Protocol::MessageType::File_download_chunk;
     out.request_id = it->request_id;
     out.data = chunk.toJson();
-    m_gateway.sendMessage(it->socket, out);
-
+    auto *socket = it->socket;
     it->offset = next_offset;
     it->seq = seq + 1;
     it->total = total;
 
     if (last)
-    {
         m_downloads.erase(it);
-        return;
-    }
-
-    pumpDownload(request_key);
+    // 写入可能同步断开连接并清理会话，之后不能再访问迭代器。
+    m_gateway.sendMessage(socket, out);
+    if (!last)
+        pumpDownload(request_key);
 }
 
 void FileService::onDownloadFailed(const QString &request_key, const QString &err)
 {
     LOG_DEBUG() << "文件下载失败:" << request_key << err;
-    m_downloads.remove(request_key);
+    const auto job = m_downloads.take(request_key);
+    if (job.socket && m_gateway.connected(job.socket)
+        && m_gateway.session(job.socket).m_user_id == job.user_id)
+        reportOperationError(m_gateway, job.socket, job.request_id, tr("服务端读取文件失败"));
 }
 
 void FileService::cleanupFileSessionsForSocket(QTcpSocket *sc)
@@ -293,7 +338,11 @@ void FileService::cleanupFileSessionsForSocket(QTcpSocket *sc)
     {
         if (it->socket == sc)
         {
+            it->timer->stop();
+            it->timer->deleteLater();
             emit requestAbortUpload(it.key());
+            if (!it->last_received)
+                FileRepository::discardUpload(it.key());
             it = m_uploads.erase(it);
         }
         else

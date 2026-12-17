@@ -43,6 +43,7 @@ public:
     void setMaxContentWidth(int maxw);
 
     // 文件服务下载完的图片：直接把气泡从"文件"换成图片
+    void setImage(const QImage &img);
     void setImageBytes(const QByteArray &raw);
 
     // 设置头像（服务端给的文件名，如 "03.png"）

@@ -214,7 +214,11 @@ Group_list
 ```
 
 `uid` 当前就是 `users.user_id`。账号改名只更新 `account.json` 和服务端资料，
-目录名不变。测试前直接删除整个 `accounts` 目录即可从零开始。
+目录名不变。测试时使用隔离目录，保留日常账号和聊天记录。
+
+## 场景测试
+
+详见[桌面聊天测试清单和性能基线](TESTING.md)。开启 `BUILD_TESTING` 后可单独构建 `ChatScenarioTest`、`MessageReliabilityTest` 和 `ChatClient`，用 `python tools/chat_sandbox.py` 启动三个独立客户端和一个本机测试服务。
 
 ## 运行
 

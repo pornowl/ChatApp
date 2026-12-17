@@ -162,7 +162,12 @@ void ChatClient::processIncoming()
     scheduleIncoming();
 }
 
-ChatClient::~ChatClient() = default;
+ChatClient::~ChatClient()
+{
+    // QSslSocket 基类析构时仍可能发出 disconnected，此时重连定时器等成员已销毁。
+    QObject::disconnect(this, nullptr, this, nullptr);
+    closeConnection();
+}
 
 void ChatClient::loadTlsConfiguration()
 {

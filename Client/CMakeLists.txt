@@ -93,6 +93,7 @@ add_library(ClientUi OBJECT
     ui/common/framelesswindow.h ui/common/framelesswindow.cpp
     ui/windows/detailpagecontroller.h ui/windows/detailpagecontroller.cpp
     ui/chat/connectionstatusbar.h ui/chat/connectionstatusbar.cpp
+    ui/windows/loginwindow.h ui/windows/loginwindow.cpp ui/windows/loginwindow.ui
     resources.qrc
     ui/windows/mainwindow.h ui/windows/mainwindow.cpp
     ui/chat/contactspanel.h ui/chat/contactspanel.cpp
@@ -110,7 +111,6 @@ endif()
 
 qt_add_executable(ChatClient
     main.cpp app.rc
-    ui/windows/loginwindow.h ui/windows/loginwindow.cpp ui/windows/loginwindow.ui
 )
 target_link_libraries(ChatClient PRIVATE ClientUi)
 set_target_properties(ChatClient PROPERTIES WIN32_EXECUTABLE TRUE)
@@ -142,6 +142,13 @@ if(BUILD_TESTING)
     set_target_properties(AttachmentControllerTest PROPERTIES AUTOUIC_SEARCH_PATHS "${CMAKE_CURRENT_SOURCE_DIR}/ui/windows")
     add_ui_test(UiComponentsTest)
     add_ui_test(RoundedSurfaceTest)
+    if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+        foreach(target IN ITEMS ChatScenarioTest MessageReliabilityTest)
+            add_ui_test(${target})
+            target_sources(${target} PRIVATE tests/chatscenariofixture.h)
+            set_tests_properties(${target} PROPERTIES TIMEOUT 90 LABELS "integration")
+        endforeach()
+    endif()
     add_ui_test(MessageWidgetFactoryTest)
 
     add_client_test(LocalStoreTest ChatStorage)

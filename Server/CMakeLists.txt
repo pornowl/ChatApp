@@ -10,6 +10,8 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Core Network Sql)
 
 add_library(ServerStorage STATIC
     serverdatabase.h serverdatabase.cpp
+    database/schemamigration.h database/schemamigration.cpp
+    repositories/messageinsert.h repositories/messageinsert.cpp
     repositories/sqlhelpers.h
     repositories/userrepository.h repositories/userrepository.cpp
     repositories/friendrepository.h repositories/friendrepository.cpp
@@ -26,7 +28,7 @@ target_link_libraries(ServerStorage PUBLIC Qt6::Core Qt6::Network Qt6::Sql)
 
 add_library(ChatServices STATIC
     sessiongateway.h messagestream.h requestdispatcher.h
-    services/serverservices.h services/requestmemo.h
+    services/serverservices.h services/messagewriteerror.h
     services/authservice.h services/authservice.cpp
     services/friendservice.h services/friendservice.cpp
     services/messageservice.h services/messageservice.cpp
@@ -55,6 +57,13 @@ if(BUILD_TESTING)
     add_executable(ChatServicesTest tests/chatservicestest.cpp)
     target_link_libraries(ChatServicesTest PRIVATE ChatServices Qt6::Test)
     add_test(NAME ChatServicesTest COMMAND ChatServicesTest)
+
+    foreach(target IN ITEMS MessageIdempotencyTest GroupMessageIdempotencyTest ServerDeliveryTest)
+        string(TOLOWER "${target}" source)
+        add_executable(${target} tests/${source}.cpp tests/idempotencyfixture.h)
+        target_link_libraries(${target} PRIVATE ChatServices Qt6::Test)
+        add_test(NAME ${target} COMMAND ${target})
+    endforeach()
 
     add_executable(ServerRepositoryTest tests/serverrepositorytest.cpp)
     target_link_libraries(ServerRepositoryTest PRIVATE ServerStorage Qt6::Test)

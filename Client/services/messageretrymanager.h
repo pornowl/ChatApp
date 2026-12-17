@@ -14,6 +14,7 @@ public:
     explicit MessageRetryManager(QObject *parent = nullptr, int timeout_ms = 5000);
 
     void send(Protocol::MessageType type, const QJsonObject &data, const QString &request_id);
+    void pause();
     bool finish(const QString &request_id);
 
 signals:

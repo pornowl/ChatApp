@@ -1,4 +1,5 @@
 #include "messageservice.h"
+#include "messagestatemachine.h"
 
 #include <QDateTime>
 #include <QUuid>
@@ -33,26 +34,50 @@ void MessageService::send(ContactType type, qint64 peer, const QString &body, in
     else
         out.request_id = QUuid::createUuid().toString(QUuid::WithoutBraces);
 
-    m_messageRepo.save(int(type), peer, out);
+    if (!m_messageRepo.save(int(type), peer, out))
+        return emit storageError(tr("本地消息保存失败，消息未发送"));
     // 先让界面绑定 request_id，再发起网络请求。
     emit outgoingReady(out);
     if (loopback)
     {
         out.is_self = false;
         out.state = 0;
-        m_messageRepo.saveMessage(int(type), peer, false, body, out.ts, 0, {}, kind);
+        if (!m_messageRepo.saveMessage(int(type), peer, false, body, out.ts, 0, {}, kind))
+            return emit storageError(tr("本地回显保存失败"));
         emit received(type, peer, out, false);
         return;
     }
 
+    if (!m_paused)
+        transmit(type, peer, out);
+}
+
+void MessageService::pause()
+{
+    m_paused = true;
+    m_retry.pause();
+}
+
+void MessageService::recover()
+{
+    m_paused = false;
+    // 只重建发送任务，沿用原始请求 ID，不创建新消息或气泡。
+    for (const auto &row : m_messageRepo.pendingOutgoing())
+        transmit(static_cast<ContactType>(row.type), row.peer, row.message);
+    for (const auto id : m_messageRepo.pendingReads())
+        reportState(id, MessageState::Read);
+}
+
+void MessageService::transmit(ContactType type, qint64 peer, const LocalMessage &out)
+{
     if (type == ContactType::Group)
     {
-        Protocol::GroupChatRequest req{peer, body, kind};
+        Protocol::GroupChatRequest req{peer, out.body, out.kind};
         m_retry.send(MessageType::Group_chat, req.toJson(), out.request_id);
     }
     else
     {
-        Protocol::SingleChatRequest req{peer, body, kind};
+        Protocol::SingleChatRequest req{peer, out.body, out.kind};
         m_retry.send(MessageType::Single_chat, req.toJson(), out.request_id);
     }
 }
@@ -81,38 +106,94 @@ void MessageService::handleMessage(const Protocol::MessageData &msg)
         break;
     case MessageType::Group_chat:
         if (const auto push = Protocol::GroupChatPush::fromJson(msg.data))
-            receive(ContactType::Group, push->group_id, fromPush(*push));
+            receive(ContactType::Group, push->group_id, fromPush(*push), push->ack_required);
         break;
     case MessageType::Message_status:
         if (const auto status = Protocol::MessageStatus::fromJson(msg.data))
-        {
-            m_messageRepo.setState(int(ContactType::Friend), status->msg_id, status->state);
-            emit stateChanged(status->msg_id, status->state);
-        }
+            applyStatus(*status);
         break;
     default:
         break;
     }
 }
 
-void MessageService::receive(ContactType type, qint64 peer, LocalMessage message)
+void MessageService::applyStatus(Protocol::MessageStatus status)
 {
-    message.is_self = message.sender_id == m_uid;
-    if (message.is_self)
+    if (status.group_id != 0)
+        return;
+    const auto id = status.msg_id;
+    if (status.confirm)
     {
-        message.state = int(MessageState::Sent);
-        if (type == ContactType::Friend || !message.request_id.isEmpty())
-        {
-            m_retry.finish(message.request_id);
-            m_messageRepo.markSent(message.request_id, message.server_id, message.ts);
-            emit sent(type, peer, message);
-            return;
-        }
+        if (status.state == MessageStateMachine::Read)
+            m_messageRepo.confirmRead(id);
+        return;
     }
 
-    // 私聊与群聊各自分配服务端 ID，去重时必须带上类型。
-    if (message.server_id > 0 && m_messageRepo.hasServerMessage(int(type), message.server_id))
+    const auto current = m_messageRepo.storedState(0, id, true);
+    if (!current)
+    {
+        // 对方回执可能先于本机的发送回显。未持久化前不向服务端确认。
+        auto &pending = m_earlyStatus[id];
+        status.sync |= pending.sync;
+        status.state = qMax(status.state, pending.state);
+        pending = status;
         return;
+    }
+    if (MessageStateMachine::canTransition(*current, status.state))
+    {
+        if (!m_messageRepo.setState(0, id, status.state))
+            return emit storageError(tr("消息状态保存失败"));
+        emit stateChanged(id, status.state);
+    }
+    if (status.sync)
+    {
+        status.sync = false;
+        status.confirm = true;
+        emit sendRequested(MessageType::Message_status, status.toJson(), {});
+    }
+}
+
+void MessageService::acknowledgeGroup(qint64 group, qint64 id)
+{
+    const Protocol::MessageStatus ack{id, MessageStateMachine::Delivered, group};
+    emit sendRequested(MessageType::Message_status, ack.toJson(), {});
+}
+
+void MessageService::receive(ContactType type, qint64 peer, LocalMessage message, bool groupAck)
+{
+    const auto id = message.server_id;
+    if (id <= 0 || peer <= 0)
+        return;
+    message.is_self = message.sender_id == m_uid;
+    const bool group = type == ContactType::Group;
+    const auto stored = m_messageRepo.storedState(int(type), id, message.is_self);
+    if (stored)
+    {
+        // 上一次 ACK 可能丢失。重复投递只重发确认，不追加气泡和未读数。
+        if (groupAck)
+            acknowledgeGroup(peer, id);
+        else if (!group && !message.is_self)
+            reportState(id, *stored == MessageStateMachine::Read ? MessageState::Read : MessageState::Delivered);
+        return;
+    }
+
+    message.state = message.is_self ? MessageStateMachine::Sent : MessageStateMachine::Delivered;
+    if (message.is_self && !message.request_id.isEmpty())
+    {
+        if (m_messageRepo.markSent(message.request_id, id, message.ts))
+        {
+            m_retry.finish(message.request_id);
+            emit sent(type, peer, message);
+            if (groupAck)
+                acknowledgeGroup(peer, id);
+            if (!group && m_earlyStatus.contains(id))
+                applyStatus(m_earlyStatus.take(id));
+            return;
+        }
+        if (!groupAck || m_messageRepo.hasRequest(message.request_id))
+            return;
+        // 群离线消息可能来自本人另一台设备，当前设备没有对应的待发送行。
+    }
 
     bool cached;
     if (type == ContactType::Friend)
@@ -134,15 +215,30 @@ void MessageService::receive(ContactType type, qint64 peer, LocalMessage message
     if (message.sender_name.isEmpty())
         message.sender_name = tr("用户 #%1").arg(message.sender_id);
 
-    m_messageRepo.save(int(type), peer, message);
+    if (!m_messageRepo.save(int(type), peer, message))
+        return emit storageError(tr("接收消息保存失败，重连后将重新补发"));
     emit received(type, peer, message, !cached);
+    if (groupAck)
+        acknowledgeGroup(peer, id);
+    // 当前会话可见时 Presenter 已同步上报已读，无需再发已送达。
+    else if (!group && !message.is_self
+             && m_messageRepo.storedState(0, id, false) == MessageStateMachine::Delivered)
+        reportState(id, MessageState::Delivered);
 }
 
 void MessageService::reportState(qint64 id, MessageState state)
 {
     if (id <= 0)
         return;
-    const Protocol::MessageStatus status{id, int(state)};
+    const auto current = m_messageRepo.storedState(0, id, false);
+    if (!current)
+        return;
+    const auto next = qMax(int(state), *current);
+    if (next > *current && !m_messageRepo.setState(0, id, next))
+        return emit storageError(tr("阅读进度保存失败"));
+    if (m_paused)
+        return;
+    const Protocol::MessageStatus status{id, next};
     emit sendRequested(MessageType::Message_status, status.toJson(), {});
 }
 
@@ -154,6 +250,6 @@ void MessageService::reject(const QString &request, const QString &reason)
 
 void MessageService::fail(const QString &request, const QString &reason)
 {
-    m_messageRepo.markFailed(request);
-    emit failed(request, reason);
+    if (m_messageRepo.markFailed(request))
+        emit failed(request, reason);
 }

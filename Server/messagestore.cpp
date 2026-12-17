@@ -1,4 +1,6 @@
 #include "messagestore.h"
+#include "repositories/sqlhelpers.h"
+#include <QUuid>
 #include "logger.h"
 #include "servermetrics.h"
 
@@ -21,6 +23,9 @@ bool MessageStore::init()
         "body TEXT NOT NULL,"
         "kind INTEGER NOT NULL DEFAULT 0,"          // 0=文本 1=图片（body 是 base64）
         "created_at INTEGER NOT NULL,"
+        "request_id TEXT,"
+        "file_name TEXT,"
+        "file_size INTEGER NOT NULL DEFAULT 0,"
         "delivered INTEGER NOT NULL DEFAULT 0,"
         "read INTEGER NOT NULL DEFAULT 0,"
         "FOREIGN KEY(from_id) REFERENCES users(user_id),"
@@ -59,27 +64,22 @@ bool MessageStore::init()
 
 qint64 MessageStore::save(qint64 from_id, qint64 to_id, const QString &body, qint64 created_at, int kind)
 {
-    SqlScope sql_scope(QStringLiteral("message.save"));
-
-    QSqlQuery q;
-    q.prepare("INSERT INTO messages(from_id, to_id, body, kind, created_at, delivered) "
-              "VALUES (?, ?, ?, ?, ?, 0);");
-    q.addBindValue(from_id);
-    q.addBindValue(to_id);
-    q.addBindValue(body);
-    q.addBindValue(kind);
-    q.addBindValue(created_at);
-
-    if (!q.exec())
-    {
-        LOG_DEBUG() << "消息落库失败:" << q.lastError().text();
-        return 0;
-    }
-
-    return q.lastInsertId().toLongLong();
+    return saveOnce({from_id, to_id, body, kind, created_at,
+                     QUuid::createUuid().toString(QUuid::WithoutBraces), {}}).messageId;
 }
 
-QList<StoredMessage> MessageStore::undelivered(qint64 to_id)
+MessageSaveResult MessageStore::saveOnce(const MessageWrite &message)
+{
+    SqlScope sql_scope(QStringLiteral("message.save"));
+    MessageSaveResult result;
+    const bool ok = Sql::transaction([&] {
+        result = MessageInsert::insertOnce(MessageInsert::Channel::Direct, message);
+        return result.status != MessageSaveStatus::Failed;
+    });
+    return ok ? result : MessageSaveResult{};
+}
+
+QList<StoredMessage> MessageStore::undelivered(qint64 to_id, int limit, qint64 after)
 {
     SqlScope sql_scope(QStringLiteral("message.undelivered"));
 
@@ -87,11 +87,13 @@ QList<StoredMessage> MessageStore::undelivered(qint64 to_id)
 
     QSqlQuery q;
     q.prepare("SELECT m.msg_id, m.from_id, m.to_id, m.body, m.created_at, "
-              "       u.account, u.nickname, m.kind "
+              "       u.account, u.nickname, m.kind, m.file_name, m.file_size "
               "FROM messages m JOIN users u ON u.user_id = m.from_id "
-              "WHERE m.to_id = ? AND m.delivered = 0 "
-              "ORDER BY m.msg_id;");
+              "WHERE m.to_id = ? AND m.delivered = 0 AND m.msg_id > ? "
+              "ORDER BY m.msg_id LIMIT ?;");
     q.addBindValue(to_id);
+    q.addBindValue(after);
+    q.addBindValue(limit);
 
     if (!q.exec())
     {
@@ -110,6 +112,8 @@ QList<StoredMessage> MessageStore::undelivered(qint64 to_id)
         m.from_account  = q.value(5).toString();
         m.from_nickname = q.value(6).toString();
         m.kind          = q.value(7).toInt();
+        m.file_name     = q.value(8).toString();
+        m.file_size     = q.value(9).toLongLong();
         result.append(m);
     }
 
@@ -195,4 +199,43 @@ qint64 MessageStore::senderId(qint64 messageId)
     q.prepare("SELECT from_id FROM messages WHERE msg_id=?");
     q.addBindValue(messageId);
     return q.exec() && q.next() ? q.value(0).toLongLong() : 0;
+}
+
+bool MessageStore::acknowledge(qint64 recipient, qint64 id, int state, int *effective)
+{
+    if (state != 2 && state != 3)
+        return false;
+    return Sql::transaction([&] {
+        auto q = Sql::run("SELECT from_id,delivered,read FROM messages WHERE msg_id=? AND to_id=?",
+                          {id, recipient});
+        if (!q.next())
+            return false;
+        const auto sender = q.value(0).toLongLong();
+        const int previous = q.value(2).toBool() ? 3 : (q.value(1).toBool() ? 2 : 1);
+        q.finish();
+        if (effective)
+            *effective = qMax(previous, state);
+        if (state <= previous)
+            return true;
+        return markState(id, state) && Sql::run(
+            "INSERT INTO pending_receipts(msg_id,sender_id,state) VALUES(?,?,?) "
+            "ON CONFLICT(msg_id) DO UPDATE SET state=excluded.state", {id, sender, state}).isActive();
+    });
+}
+
+QList<Protocol::MessageStatus> MessageStore::receipts(qint64 sender, int limit, qint64 after)
+{
+    auto q = Sql::run("SELECT msg_id,state FROM pending_receipts WHERE sender_id=? AND msg_id>? ORDER BY msg_id LIMIT ?",
+                      {sender, after, limit});
+    QList<Protocol::MessageStatus> result;
+    while (q.next())
+        result.append({q.value(0).toLongLong(), q.value(1).toInt(), 0, false, true});
+    return result;
+}
+
+bool MessageStore::confirmReceipt(qint64 sender, qint64 id, int state)
+{
+    // 旧送达确认不能删除稍后产生的已读通知。
+    return Sql::run("DELETE FROM pending_receipts WHERE sender_id=? AND msg_id=? AND state<=?",
+                    {sender, id, state}).isActive();
 }

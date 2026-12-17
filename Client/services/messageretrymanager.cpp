@@ -46,3 +46,10 @@ bool MessageRetryManager::finish(const QString &request_id)
     }
     return false;
 }
+
+void MessageRetryManager::pause()
+{
+    const auto requests = m_timers.keys();
+    for (const auto &id : requests)
+        finish(id);
+}

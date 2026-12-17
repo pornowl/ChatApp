@@ -1,17 +1,16 @@
 #pragma once
 
 #include "sessiongateway.h"
-#include "requestmemo.h"
 
 class GroupService
 {
 public:
     explicit GroupService(SessionGateway &gateway) : m_gateway(gateway) {}
-    void prune(qint64 now) { pruneMemos(m_group_request_memos, now); }
     void pushGroupMemberList(qint64 group_id);
     void pushGroupListToMembers(qint64 group_id);
     void handleGroupChatMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleGroupMemberListMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
+    static void sendPendingBatch(SessionGateway &gateway, QTcpSocket *socket, qint64 userId);
     void deliverOfflineGroupMessages(QTcpSocket *sc, qint64 user_id);
     void handleGroupCreateMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleGroupRequestListMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
@@ -38,5 +37,4 @@ private:
                               const QString &request_id = QString());
 
     SessionGateway &m_gateway;
-    QHash<QString, RequestMemo> m_group_request_memos;
 };

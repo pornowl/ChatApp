@@ -103,6 +103,7 @@ bool initSchema(QSqlDatabase &db)
     }
 
     if (!ensureColumns(db, "messages", {
+            "read_pending INTEGER NOT NULL DEFAULT 0",
             "sender_id INTEGER NOT NULL DEFAULT 0",
             "sender_avatar TEXT NOT NULL DEFAULT ''",
             "file_id TEXT NOT NULL DEFAULT ''",

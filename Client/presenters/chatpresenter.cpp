@@ -64,20 +64,46 @@ void ChatPresenter::clearUnread(const QString &key)
     m_view.setUnread(key, 0);
 }
 
+void ChatPresenter::restoreUnread()
+{
+    for (const auto &row : m_messageRepo.unreadCounts())
+    {
+        const auto type = static_cast<ContactType>(row.type);
+        if (type == ContactType::Friend && m_view.isFriendMuted(row.peer))
+            continue;
+        const auto key = conversationKey(type, row.peer);
+        m_unread[key] = row.count;
+        m_view.setUnread(key, row.count);
+    }
+}
+
 void ChatPresenter::resume()
 {
     if (m_peer <= 0 || !m_view.isChatPageVisible())
         return;
     clearUnread(currentKey());
     // 通讯录遮住聊天页时，当前会话仍会追加气泡，返回后才上报已读。
+    // 未读范围可能大于当前历史窗口，按本地落库状态补齐。
+    for (auto id : m_messageRepo.unreadIds(int(m_type), m_peer))
+    {
+        if (m_type == ContactType::Group)
+            m_messageRepo.setState(int(m_type), id, int(Protocol::MessageState::Read));
+        else
+            m_pending_reads.insert(id);
+    }
     const auto pending = std::exchange(m_pending_reads, {});
     for (qint64 id : pending)
         m_messages.reportState(id, Protocol::MessageState::Read);
 }
 
-void ChatPresenter::remove(ContactType type, qint64 id)
+bool ChatPresenter::remove(ContactType type, qint64 id)
 {
-    m_conversationRepo.deleteConversation(int(type), id);
+    const auto pending = m_messageRepo.pendingOutgoing();
+    if (!m_conversationRepo.deleteConversation(int(type), id))
+        return false;
+    for (const auto &row : pending)
+        if (row.type == int(type) && row.peer == id)
+            m_messages.cancel(row.message.request_id);
     m_unread.remove(conversationKey(type, id));
     if (m_type == type && m_peer == id)
     {
@@ -85,6 +111,7 @@ void ChatPresenter::remove(ContactType type, qint64 id)
         m_type = ContactType::Friend;
         m_pending_reads.clear();
     }
+    return true;
 }
 
 void ChatPresenter::send(const QString &body, int kind)
@@ -107,11 +134,11 @@ void ChatPresenter::receive(ContactType type, qint64 peer, const LocalMessage &m
     else if (type == ContactType::Group || !m_view.isFriendMuted(peer))
         m_view.setUnread(key, ++m_unread[key]);
 
-    if (type == ContactType::Friend && m.server_id > 0)
+    if (viewing && m.server_id > 0)
     {
-        if (active && !viewing)
-            m_pending_reads.insert(m.server_id);
-        m_messages.reportState(m.server_id, viewing ? Protocol::MessageState::Read
-                                                   : Protocol::MessageState::Delivered);
+        if (type == ContactType::Friend)
+            m_messages.reportState(m.server_id, Protocol::MessageState::Read);
+        else
+            m_messageRepo.setState(int(type), m.server_id, int(Protocol::MessageState::Read));
     }
 }

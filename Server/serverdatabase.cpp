@@ -1,4 +1,5 @@
 #include "serverdatabase.h"
+#include "database/schemamigration.h"
 #include "logger.h"
 #include "messagestore.h"
 #include "tokens.h"
@@ -10,8 +11,7 @@
 #include <QSqlError>
 #include <QSqlQuery>
 
-// 本项目不做 ALTER 迁移：表结构一变，就把旧库改名备份，然后按新定义重建。
-// 返回 true 表示旧库的结构和当前代码对不上。
+// 仅检查无法增量升级的早期结构。可兼容的新增字段在初始化时迁移。
 static bool schemaIsOutdated(const QString &path)
 {
     if (!QFileInfo::exists(path))
@@ -93,7 +93,7 @@ bool ServerDatabase::open(const QString &data_dir)
 
     LOG_INFO() << "数据库:" << db_path;
 
-    // 旧库结构对不上就先备份再重建（不做 ALTER TABLE）
+    // 仅对不兼容的早期数据库走备份重建流程。
     if (schemaIsOutdated(db_path))
     {
         const QString backup = db_path + QStringLiteral(".bak");
@@ -363,9 +363,26 @@ static bool createGroups(const QSqlDatabase &db)
           "body TEXT NOT NULL,"
           "kind INTEGER NOT NULL DEFAULT 0,"          // 0=文本 1=图片（body 是 base64）
           "created_at INTEGER NOT NULL,"
+          "request_id TEXT,"
+          "file_name TEXT,"
+          "file_size INTEGER NOT NULL DEFAULT 0,"
           "FOREIGN KEY (group_id) REFERENCES groups(group_id),"
           "FOREIGN KEY (from_id) REFERENCES users(user_id));";
     if (!q.exec(sql)) { LOG_CRITICAL() << "创建 group_messages 表失败:" << q.lastError().text(); return false; }
+
+    // 只记录游标之后已确认的乱序消息。退群或解散时自动清理。
+    if (!q.exec("CREATE TABLE IF NOT EXISTS group_delivery_acks("
+                "group_id INTEGER NOT NULL,user_id INTEGER NOT NULL,msg_id INTEGER NOT NULL,"
+                "PRIMARY KEY(group_id,user_id,msg_id),"
+                "FOREIGN KEY(group_id,user_id) REFERENCES group_members(group_id,user_id) ON DELETE CASCADE,"
+                "FOREIGN KEY(msg_id) REFERENCES group_messages(msg_id) ON DELETE CASCADE)"))
+        return false;
+    if (!q.exec("CREATE TABLE IF NOT EXISTS pending_receipts("
+                "msg_id INTEGER PRIMARY KEY REFERENCES messages(msg_id) ON DELETE CASCADE,"
+                "sender_id INTEGER NOT NULL,state INTEGER NOT NULL)"))
+        return false;
+    if (!q.exec("CREATE INDEX IF NOT EXISTS idx_receipt_sender ON pending_receipts(sender_id,msg_id)"))
+        return false;
 
     // 离线补发的查询就是 (group_id, msg_id > ?)，这个索引决定它快不快
     if (!q.exec("CREATE INDEX IF NOT EXISTS idx_gmsg_group ON group_messages(group_id, msg_id);"))
@@ -430,6 +447,7 @@ bool ServerDatabase::initializeSchema()
 
     if (!createFriendRequests(db)
         || !createGroups(db)
+        || !SchemaMigration::ensureMessageRequests()
         || !createFiles(db)
         || !createIndexes(db))
         return false;

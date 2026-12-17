@@ -1,5 +1,6 @@
 // 群聊核心：成员关系/群列表/成员详情、群消息、离线群消息。
 #include "groupservice.h"
+#include "messagewriteerror.h"
 #include "repositories/grouprepository.h"
 #include "repositories/groupmessagerepository.h"
 #include "logger.h"
@@ -147,24 +148,7 @@ void GroupService::handleGroupChatMsg(QTcpSocket *sc, const Protocol::MessageDat
     push.ts            = QDateTime::currentMSecsSinceEpoch();
     push.request_id    = msg.request_id;
 
-    qint64 msg_id = 0;
-    const QString memo_key = msg.request_id.isEmpty()
-                                 ? QString()
-                                 : QStringLiteral("%1|%2").arg(me.m_user_id).arg(msg.request_id);
-
-    // 超时重试复用 request_id：不重复落库，只复用原消息再推送一次
-    if (!memo_key.isEmpty())
-    {
-        const auto memo = m_group_request_memos.constFind(memo_key);
-        if (memo != m_group_request_memos.constEnd())
-        {
-            msg_id = memo->msg_id;
-            push.ts = memo->ts;
-        }
-    }
-
-    // 先找出在线成员（反查表 O(1)），离线成员的游标不动
-    QList<qint64> online_ids;
+    push.ack_required = true;
     QList<QTcpSocket *> recipients;
 
     const auto members = GroupRepository::groupMemberIds(req->group_id);
@@ -174,24 +158,18 @@ void GroupService::handleGroupChatMsg(QTcpSocket *sc, const Protocol::MessageDat
     {
         if (auto *member_sc = m_gateway.findSocketByUserId(member_id))
         {
-            online_ids.append(member_id);
             recipients.append(member_sc);
         }
     }
 
-    if (msg_id <= 0)
-    {
-        msg_id = GroupMessageRepository::save(req->group_id, me.m_user_id, req->text,
-                                              req->kind, push.ts, online_ids);
-        if (msg_id <= 0)
-            return;
+    const auto saved = GroupMessageRepository::saveOnce({
+        push.from_id, push.group_id, push.text, push.kind, push.ts,
+        msg.request_id, push.file_name, push.file_size});
+    if (!saved.success())
+        return reportMessageWriteError(m_gateway, sc, msg.request_id, saved.status);
 
-        if (!memo_key.isEmpty())
-            m_group_request_memos.insert(memo_key, RequestMemo{msg_id, push.ts,
-                                                                QDateTime::currentMSecsSinceEpoch()});
-    }
-
-    push.msg_id = msg_id;
+    push.msg_id = saved.messageId;
+    push.ts = saved.createdAt;
 
     Protocol::MessageData out;
     out.type = Protocol::MessageType::Group_chat;
@@ -217,41 +195,17 @@ void GroupService::handleGroupMemberListMsg(QTcpSocket *sc, const Protocol::Mess
 
 void GroupService::deliverOfflineGroupMessages(QTcpSocket *sc, qint64 user_id)
 {
-    // 各个群独立记录离线补发进度
-    const auto list = GroupMessageRepository::cursors(user_id);
+    if (!m_gateway.connected(sc))
+        return;
+    m_gateway.session(sc).groupBatchEnd = 0;
+    sendPendingBatch(m_gateway, sc, user_id);
+}
 
-    int total = 0;
-
-    for (const auto &g : list)
-    {
-        qint64 last = g.last_msg_id;
-
-        // 分批取，避免一次把几万条都读进内存
-        for (int guard = 0; guard < 1000; ++guard)
-        {
-            const auto batch = GroupMessageRepository::after(g.group_id, last);
-            if (batch.isEmpty())
-                break;
-            for (const auto &push : batch)
-            {
-                Protocol::MessageData out;
-                out.type = Protocol::MessageType::Group_chat;
-                out.data = push.toJson();
-                m_gateway.sendMessage(sc, out);
-
-                ++total;
-            }
-
-            const auto max_id = batch.last().msg_id;
-
-            // 这一批都发出去了才推进游标：中途断线最多重发一批，客户端按 (peer_type, server_id) 去重
-            if (!GroupMessageRepository::advance(g.group_id, user_id, max_id))
-                break;
-
-            last = max_id;
-        }
-    }
-
-    if (total > 0)
-        LOG_DEBUG() << "给 user_id=" << user_id << "补发了" << total << "条群消息";
+void GroupService::sendPendingBatch(SessionGateway &gateway, QTcpSocket *socket, qint64 userId)
+{
+    constexpr int limit = 32;
+    const auto batch = GroupMessageRepository::pending(userId, limit, gateway.session(socket).groupBatchEnd);
+    gateway.session(socket).groupBatchEnd = batch.size() == limit ? batch.last().msg_id : 0;
+    for (const auto &push : batch)
+        gateway.sendMessage(socket, {Protocol::MessageType::Group_chat, {}, push.toJson()});
 }

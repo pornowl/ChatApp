@@ -30,8 +30,11 @@ bool transaction(Operation operation)
         LOG_WARNING() << db.lastError().text();
         return false;
     }
-    if (operation() && db.commit())
-        return true;
+    if (operation()) {
+        if (db.commit())
+            return true;
+        LOG_WARNING() << "数据库事务提交失败" << db.lastError().text();
+    }
 
     db.rollback();
     return false;

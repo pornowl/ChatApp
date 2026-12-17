@@ -321,8 +321,6 @@ void ChatServer::housekeeping()
     }
 
     m_services.auth.prune();
-    m_services.messages.prune(now);
-    m_services.groups.prune(now);
 
     ServerMetrics::instance().setActiveConnections(m_clients.size());
 }

@@ -2,6 +2,7 @@
 
 #include "localdatabase.h"
 #include "localmodels.h"
+#include <optional>
 
 class MessageRepository
 {
@@ -25,6 +26,24 @@ public:
 
     // 服务端回执到了：补上 server_id，状态变"已发送"
     bool markSent(const QString &request_id, qint64 server_id, qint64 ts);
+
+    struct Outgoing {
+        int type;
+        qint64 peer;
+        LocalMessage message;
+    };
+    struct Unread {
+        int type;
+        qint64 peer;
+        int count;
+    };
+    QList<Outgoing> pendingOutgoing() const;
+    QList<qint64> pendingReads() const;
+    QList<Unread> unreadCounts() const;
+    QList<qint64> unreadIds(int type, qint64 peer) const;
+    bool hasRequest(const QString &request) const;
+    bool confirmRead(qint64 id);
+    std::optional<int> storedState(int type, qint64 id, bool self) const;
 
     // 文件下载状态写入本地消息缓存
     bool markFileDownloaded(const QString &file_id, const QString &file_path);

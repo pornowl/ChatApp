@@ -522,12 +522,19 @@ struct MessageStatus
 {
     qint64 msg_id = 0;
     int state = 0;
+    qint64 group_id = 0;        // 0 为私聊，群 ACK 只表示本地已保存
+    bool confirm = false;       // 确认对方的状态通知，不能再次回送
+    bool sync = false;          // 服务端要求原发送者确认已同步
+
 
     QJsonObject toJson() const
     {
         QJsonObject obj;
         obj[Field::MSG_ID] = static_cast<double>(msg_id);
         obj[Field::STATE] = state;
+        if (group_id > 0) obj[Field::GROUP_ID] = group_id;
+        if (confirm) obj["confirm"] = true;
+        if (sync) obj["sync"] = true;
         return obj;
     }
 
@@ -538,8 +545,17 @@ struct MessageStatus
         if (!obj.contains(Field::STATE) || !obj[Field::STATE].isDouble())
             return std::nullopt;
 
-        return MessageStatus{static_cast<qint64>(obj[Field::MSG_ID].toDouble()),
-                             obj[Field::STATE].toInt()};
+        MessageStatus status;
+        status.msg_id = obj[Field::MSG_ID].toInteger();
+        status.state = obj[Field::STATE].toInt();
+        status.group_id = obj.value(Field::GROUP_ID).toInteger();
+        status.confirm = obj.value("confirm").toBool();
+        status.sync = obj.value("sync").toBool();
+        if (status.msg_id <= 0 || (status.state != int(MessageState::Delivered)
+                                   && status.state != int(MessageState::Read))
+            || (obj.contains(Field::GROUP_ID) && status.group_id <= 0))
+            return std::nullopt;
+        return status;
     }
 };
 
@@ -2068,6 +2084,7 @@ struct GroupChatPush
     qint64  file_size = 0;
     qint64  ts = 0;
     QString request_id;         // 发送者自己的 request_id，用于把“发送中”改成“已发送”
+    bool ack_required = false;
 
     QJsonObject toJson() const
     {
@@ -2081,6 +2098,7 @@ struct GroupChatPush
         obj[Field::FILE_SIZE] = static_cast<double>(file_size);
         obj[Field::TS] = static_cast<double>(ts);
         obj[Field::REQUEST_ID] = request_id;
+        if (ack_required) obj["ack_required"] = true;
         return obj;
     }
 
@@ -2102,6 +2120,7 @@ struct GroupChatPush
         p.file_name = obj[Field::FILE_NAME].toString();
         p.file_size = static_cast<qint64>(obj[Field::FILE_SIZE].toDouble());
         p.ts = static_cast<qint64>(obj[Field::TS].toDouble());
+        p.ack_required = obj.value("ack_required").toBool();
         p.request_id = obj[Field::REQUEST_ID].toString();
         return p;
     }

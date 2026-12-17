@@ -45,6 +45,7 @@ void ConversationController::restore()
                           MessageWidgetFactory::storedPreview(row.last_text),
                           QDateTime::fromMSecsSinceEpoch(row.last_time).toString("HH:mm"), row.last_time);
     }
+    m_chat.restoreUnread();
 }
 
 ConversationController::Profile ConversationController::resolve(
@@ -106,7 +107,8 @@ void ConversationController::remove(ContactType type, qint64 id)
     if (!m_list.contains(key))
         return;
     const bool active = currentKey() == key;
-    m_chat.remove(type, id);
+    if (!m_chat.remove(type, id))
+        return;
     m_list.remove(key);
     if (active)
     {
@@ -122,7 +124,7 @@ bool ConversationController::isChatPageVisible() const
 
 bool ConversationController::isFriendMuted(qint64 uid) const
 {
-    return m_contacts.friends().value(uid).muted;
+    return m_contacts.profile(uid).muted;
 }
 
 void ConversationController::setUnread(const QString &key, int count)

@@ -350,7 +350,7 @@ bool MessageRepository::markSent(const QString &request_id, qint64 server_id, qi
     QSqlDatabase db = m_database.connection();
     QSqlQuery q(db);
     q.prepare("UPDATE messages SET server_id = ?, ts = ?, state = 1 "
-              "WHERE request_id = ? AND server_id IS NULL;");
+              "WHERE request_id = ? AND server_id IS NULL AND is_self=1 AND state IN (-1,0);");
     q.addBindValue(server_id);
     q.addBindValue(ts);
     q.addBindValue(request_id);
@@ -359,7 +359,7 @@ bool MessageRepository::markSent(const QString &request_id, qint64 server_id, qi
         qDebug() << "标记已发送失败:" << q.lastError().text();
         return false;
     }
-    return true;
+    return q.numRowsAffected() == 1;
 }
 
 bool MessageRepository::markFailed(const QString &request_id)
@@ -376,7 +376,7 @@ bool MessageRepository::markFailed(const QString &request_id)
         qDebug() << "更新发送失败状态出错:" << q.lastError().text();
         return false;
     }
-    return true;
+    return q.numRowsAffected() == 1;
 }
 
 bool MessageRepository::setState(int peer_type, qint64 server_id, int state)
@@ -386,8 +386,10 @@ bool MessageRepository::setState(int peer_type, qint64 server_id, int state)
 
     QSqlDatabase db = m_database.connection();
     QSqlQuery q(db);
-    q.prepare("UPDATE messages SET state = ? "
+    q.prepare("UPDATE messages SET state = ?, "
+              "read_pending = CASE WHEN is_self=0 AND peer_type=0 AND ?=3 THEN 1 ELSE read_pending END "
               "WHERE peer_type = ? AND server_id = ? AND state < ?;");
+    q.addBindValue(state);
     q.addBindValue(state);
     q.addBindValue(peer_type);
     q.addBindValue(server_id);
@@ -398,4 +400,93 @@ bool MessageRepository::setState(int peer_type, qint64 server_id, int state)
         return false;
     }
     return true;
+}
+
+QList<MessageRepository::Outgoing> MessageRepository::pendingOutgoing() const
+{
+    QList<Outgoing> result;
+    if (!isOpen())
+        return result;
+    QSqlQuery q(m_database.connection());
+    if (q.exec("SELECT " + messageColumns + ",peer_type,peer_id FROM messages "
+               "WHERE is_self=1 AND state=0 AND server_id IS NULL AND length(request_id)>0 ORDER BY local_id"))
+        while (q.next())
+            result.append({q.value(14).toInt(), q.value(15).toLongLong(), readLocalMessage(q)});
+    return result;
+}
+
+QList<qint64> MessageRepository::pendingReads() const
+{
+    QList<qint64> result;
+    if (!isOpen())
+        return result;
+    QSqlQuery q(m_database.connection());
+    if (q.exec("SELECT server_id FROM messages WHERE read_pending=1 ORDER BY server_id"))
+        while (q.next())
+            result.append(q.value(0).toLongLong());
+    return result;
+}
+
+bool MessageRepository::confirmRead(qint64 id)
+{
+    if (!isOpen())
+        return false;
+    QSqlQuery q(m_database.connection());
+    q.prepare("UPDATE messages SET read_pending=0 WHERE peer_type=0 AND is_self=0 AND server_id=?");
+    q.addBindValue(id);
+    return q.exec();
+}
+
+std::optional<int> MessageRepository::storedState(int type, qint64 id, bool self) const
+{
+    if (!isOpen() || id <= 0)
+        return {};
+    QSqlQuery q(m_database.connection());
+    q.prepare("SELECT state FROM messages WHERE peer_type=? AND server_id=? AND is_self=?");
+    q.addBindValue(type);
+    q.addBindValue(id);
+    q.addBindValue(int(self));
+    if (!q.exec() || !q.next())
+        return {};
+    return q.value(0).toInt();
+}
+
+QList<MessageRepository::Unread> MessageRepository::unreadCounts() const
+{
+    QList<Unread> result;
+    if (!isOpen())
+        return result;
+    QSqlQuery q(m_database.connection());
+    // 旧库的 0 无法区分已查看的历史消息。仅恢复明确标为已送达的未读数。
+    if (q.exec("SELECT peer_type,peer_id,COUNT(*) FROM messages WHERE is_self=0 AND state=2 "
+               "AND server_id IS NOT NULL GROUP BY peer_type,peer_id"))
+        while (q.next())
+            result.append({q.value(0).toInt(), q.value(1).toLongLong(), q.value(2).toInt()});
+    return result;
+}
+
+QList<qint64> MessageRepository::unreadIds(int type, qint64 peer) const
+{
+    QList<qint64> result;
+    if (!isOpen())
+        return result;
+    QSqlQuery q(m_database.connection());
+    q.prepare("SELECT server_id FROM messages WHERE peer_type=? AND peer_id=? AND is_self=0 "
+              "AND state=2 AND server_id IS NOT NULL ORDER BY server_id");
+    q.addBindValue(type);
+    q.addBindValue(peer);
+    if (q.exec())
+        while (q.next())
+            result.append(q.value(0).toLongLong());
+    return result;
+}
+
+bool MessageRepository::hasRequest(const QString &request) const
+{
+    if (!isOpen())
+        return false;
+    QSqlQuery q(m_database.connection());
+    q.prepare("SELECT 1 FROM messages WHERE is_self=1 AND request_id=?");
+    q.addBindValue(request);
+    return q.exec() && q.next();
 }

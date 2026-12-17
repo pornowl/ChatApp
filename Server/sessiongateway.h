@@ -11,6 +11,10 @@ struct ClientInfo
     QString m_account;      // 账号：只是展示快照，用户改名后会过期
     QString m_nickname;     // 昵称：同上
     QTcpSocket *m_sc = nullptr;   // 用户socket
+    // 本次连接补发的批次边界，持久投递进度只由 ACK 更新。
+    qint64 directBatchEnd = 0;
+    qint64 groupBatchEnd = 0;
+    qint64 receiptBatchEnd = 0;
     bool m_auth_pending = false;  // 登录/注册的哈希还在线程池里算
     qint64 m_last_activity_ms = 0; // 最近一次收发时间（空闲超时用）
 };

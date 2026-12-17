@@ -104,7 +104,7 @@ TextBubble *MessageTimeline::addBubble(const QString &from, const QString &text,
 
 void MessageTimeline::showFailure(const QString &request, const QString &reason)
 {
-    if (auto *bubble = m_bubble_by_request.take(request))
+    if (auto *bubble = m_bubble_by_request.value(request))
         bubble->setStatus(reason.isEmpty() ? stateText(-1) : reason);
 }
 

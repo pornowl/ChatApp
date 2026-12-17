@@ -1,5 +1,8 @@
 // 单聊转发、状态回执和离线消息。
 #include "messageservice.h"
+#include "groupservice.h"
+#include "repositories/groupmessagerepository.h"
+#include "messagewriteerror.h"
 #include "repositories/friendrepository.h"
 #include "repositories/userrepository.h"
 #include "messagestore.h"
@@ -10,11 +13,29 @@
 
 void MessageService::deliverOfflineMessages(QTcpSocket *sc, qint64 user_id)
 {
-    const QList<StoredMessage> pending = MessageStore::undelivered(user_id);
-    if (pending.isEmpty())
+    if (!m_gateway.connected(sc))
         return;
+    auto &session = m_gateway.session(sc);
+    session.directBatchEnd = session.receiptBatchEnd = 0;
+    sendPendingBatch(sc, user_id);
+    if (m_gateway.connected(sc))
+        sendReceipts(sc, user_id);
+}
 
-    QList<qint64> sent;
+void MessageService::sendReceipts(QTcpSocket *socket, qint64 userId)
+{
+    constexpr int limit = 100;
+    const auto batch = MessageStore::receipts(userId, limit, m_gateway.session(socket).receiptBatchEnd);
+    m_gateway.session(socket).receiptBatchEnd = batch.size() == limit ? batch.last().msg_id : 0;
+    for (const auto &status : batch)
+        m_gateway.sendMessage(socket, {Protocol::MessageType::Message_status, {}, status.toJson()});
+}
+
+void MessageService::sendPendingBatch(QTcpSocket *sc, qint64 user_id)
+{
+    constexpr int limit = 32;
+    const auto pending = MessageStore::undelivered(user_id, limit, m_gateway.session(sc).directBatchEnd);
+    m_gateway.session(sc).directBatchEnd = pending.size() == limit ? pending.last().msg_id : 0;
     for (const StoredMessage &m : pending)
     {
         Protocol::SingleChatPush push;
@@ -23,6 +44,8 @@ void MessageService::deliverOfflineMessages(QTcpSocket *sc, qint64 user_id)
         push.to_id         = m.to_id;
         push.text          = m.body;
         push.kind          = m.kind;
+        push.file_name     = m.file_name;
+        push.file_size     = m.file_size;
         push.ts            = m.created_at;
         push.offline       = true;      // 客户端可以据此区分“历史补发”
 
@@ -32,11 +55,7 @@ void MessageService::deliverOfflineMessages(QTcpSocket *sc, qint64 user_id)
         out.data = push.toJson();
 
         m_gateway.sendMessage(sc, out);
-        sent.append(m.msg_id);
     }
-
-    MessageStore::markDelivered(sent);
-    LOG_DEBUG() << "给 user_id=" << user_id << " 补发了" << sent.size() << "条离线消息";
 }
 
 void MessageService::handleSingleChatMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
@@ -117,41 +136,16 @@ void MessageService::handleSingleChatMsg(QTcpSocket *sc, const Protocol::Message
     push.text = req->text;
     push.kind = req->kind;
     push.request_id = msg.request_id;
+    push.file_name = req->file_name;
+    push.file_size = req->file_size;
+    const auto saved = MessageStore::saveOnce({
+        push.from_id, push.to_id, push.text, push.kind, QDateTime::currentMSecsSinceEpoch(),
+        msg.request_id, push.file_name, push.file_size});
+    if (!saved.success())
+        return reportMessageWriteError(m_gateway, sc, msg.request_id, saved.status);
 
-    qint64 msg_id = 0;
-    const QString memo_key = msg.request_id.isEmpty()
-                                 ? QString()
-                                 : QStringLiteral("%1|%2").arg(me.m_user_id).arg(msg.request_id);
-
-    // 客户端超时重试会复用 request_id：只落库一次，重复请求复用原 msg_id 和时间
-    if (!memo_key.isEmpty())
-    {
-        const auto memo = m_single_request_memos.constFind(memo_key);
-        if (memo != m_single_request_memos.constEnd())
-        {
-            msg_id = memo->msg_id;
-            push.ts = memo->ts;
-        }
-    }
-
-    if (msg_id <= 0)
-    {
-        push.ts = QDateTime::currentMSecsSinceEpoch();
-
-        // 先落库：对方离线时这条就留在 messages 里（delivered = 0），等他上线补发
-        msg_id = MessageStore::save(push.from_id, push.to_id, push.text, push.ts, req->kind);
-        if (msg_id <= 0)
-        {
-            LOG_DEBUG() << "消息落库失败，放弃本次投递";
-            return;
-        }
-
-        if (!memo_key.isEmpty())
-            m_single_request_memos.insert(memo_key, RequestMemo{msg_id, push.ts,
-                                                                 QDateTime::currentMSecsSinceEpoch()});
-    }
-
-    push.msg_id = msg_id;
+    push.msg_id = saved.messageId;
+    push.ts = saved.createdAt;
 
     Protocol::MessageData out;
     out.type = Protocol::MessageType::Single_chat;
@@ -162,12 +156,11 @@ void MessageService::handleSingleChatMsg(QTcpSocket *sc, const Protocol::Message
     if (target != nullptr)
     {
         m_gateway.sendMessage(target, out);
-        MessageStore::markDelivered(msg_id);
     }
     else
     {
         LOG_DEBUG() << "目标用户不在线，消息已存为离线: " << req->to_id
-                 << "(" << *targetAccount << ") msg_id =" << msg_id;
+                 << "(" << *targetAccount << ") msg_id =" << push.msg_id;
     }
 
     // 回执给发送方：自己发给自己时 target 就是 sc，上面已经发过了，不重复发
@@ -178,28 +171,48 @@ void MessageService::handleSingleChatMsg(QTcpSocket *sc, const Protocol::Message
 // 消息状态回执：客户端上报“已送达/已读”，服务端落库并转给原发送者
 void MessageService::handleMessageStatusMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
 {
-    auto st = Protocol::MessageStatus::fromJson(msg.data);
-    if (!st)
+    const auto st = Protocol::MessageStatus::fromJson(msg.data);
+    if (!st || st->sync || !m_gateway.connected(sc))
+        return;
+    const auto &session = m_gateway.session(sc);
+    const auto uid = session.m_user_id;
+    if (uid <= 0)
+        return;
+
+    if (st->group_id > 0)
     {
-        LOG_DEBUG() << "消息状态格式非法";
+        if (!st->confirm && st->state == int(Protocol::MessageState::Delivered)
+            && GroupMessageRepository::acknowledge(st->group_id, uid, st->msg_id)
+            && session.groupBatchEnd == st->msg_id)
+            GroupService::sendPendingBatch(m_gateway, sc, uid);
+        return;
+    }
+    if (st->confirm)
+    {
+        if (MessageStore::confirmReceipt(uid, st->msg_id, st->state)
+            && session.receiptBatchEnd == st->msg_id)
+            sendReceipts(sc, uid);
         return;
     }
 
-    MessageStore::markState(st->msg_id, st->state);
-
-    // 找到原发送者，把状态转给他（让他更新气泡上的“已送达/已读”）
-    const qint64 from_id = MessageStore::senderId(st->msg_id);
-
-    if (from_id <= 0)
+    int effective = 0;
+    if (!MessageStore::acknowledge(uid, st->msg_id, st->state, &effective))
         return;
-
-    QTcpSocket *sender_socket = m_gateway.findSocketByUserId(from_id);
-    if (sender_socket == nullptr || sender_socket == sc)
-        return;
-
-    Protocol::MessageData out;
-    out.type = Protocol::MessageType::Message_status;
-    out.request_id = msg.request_id;
-    out.data = st->toJson();
-    m_gateway.sendMessage(sender_socket, out);
+    const bool next = session.directBatchEnd == st->msg_id;
+    const auto sender = MessageStore::senderId(st->msg_id);
+    if (auto *socket = m_gateway.findSocketByUserId(sender))
+    {
+        auto status = *st;
+        status.state = effective;
+        status.sync = true;
+        m_gateway.sendMessage(socket, {Protocol::MessageType::Message_status, {}, status.toJson()});
+    }
+    if (st->state == int(Protocol::MessageState::Read) && m_gateway.connected(sc))
+    {
+        auto confirmation = *st;
+        confirmation.confirm = true;
+        m_gateway.sendMessage(sc, {Protocol::MessageType::Message_status, {}, confirmation.toJson()});
+    }
+    if (next && m_gateway.connected(sc))
+        sendPendingBatch(sc, uid);
 }

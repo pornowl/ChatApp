@@ -34,7 +34,8 @@ public:
     QString currentKey() const { return m_peer > 0 ? conversationKey(m_type, m_peer) : QString(); }
 
     void open(ContactType type, qint64 id, const QString &title, qint64 focus_local_id = 0);
-    void remove(ContactType type, qint64 id);
+    void restoreUnread();
+    bool remove(ContactType type, qint64 id);
     void resume();
     void send(const QString &body, int kind);
     void clearUnread(const QString &key);
@@ -44,7 +45,7 @@ private:
 
     ChatView &m_view;
     MessageService &m_messages;
-    const MessageRepository &m_messageRepo;
+    MessageRepository &m_messageRepo;
     ConversationRepository &m_conversationRepo;
     const qint64 m_uid;
     ContactType m_type = ContactType::Friend;

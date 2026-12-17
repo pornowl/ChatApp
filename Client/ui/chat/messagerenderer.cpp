@@ -65,7 +65,7 @@ TextBubble *MessageRenderer::append(ContactType type, const LocalMessage &m, con
                                        sender.avatar, m.kind, uid);
 
     // 私聊与群聊的服务端 ID 可能重复，只有私聊接收送达、已读回执。
-    const auto pending = m.is_self && state == 0 ? m.request_id : QString();
+    const auto pending = m.is_self && state <= 0 ? m.request_id : QString();
     m_timeline.indexMessage(bubble, m.local_id, group ? 0 : m.server_id, pending);
     return bubble;
 }

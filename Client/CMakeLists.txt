@@ -90,6 +90,7 @@ set(CHAT_PAGE_SOURCES
     ${MESSAGE_WIDGET_SOURCES}
     services/filetransferservice.h services/filetransferservice.cpp
     presenters/chatpresenter.h presenters/chatpresenter.cpp
+    services/messagestatemachine.h
     services/messageservice.h services/messageservice.cpp
     services/messageretrymanager.h services/messageretrymanager.cpp
     ${DIRECTORY_SOURCES}
@@ -154,6 +155,7 @@ if(BUILD_TESTING)
 
     add_window_test(MainWindowTest tests/mainwindowtest.cpp ${MAIN_WINDOW_SOURCES})
     add_window_test(ConversationControllerTest tests/conversationcontrollertest.cpp ${MAIN_WINDOW_SOURCES})
+    add_window_test(ClientDeliveryTest tests/clientdeliverytest.cpp ${CHAT_PAGE_SOURCES})
     add_window_test(AttachmentControllerTest tests/attachmentcontrollertest.cpp ${CHAT_PAGE_SOURCES})
     set_target_properties(AttachmentControllerTest PROPERTIES AUTOUIC_SEARCH_PATHS "${CMAKE_CURRENT_SOURCE_DIR}/ui/windows")
     add_window_test(ChatPageTest tests/chatpagetest.cpp ${MAIN_WINDOW_SOURCES})
@@ -181,7 +183,7 @@ if(BUILD_TESTING)
     add_test(NAME UiComponentsTest COMMAND UiComponentsTest -platform offscreen)
 
     if(WIN32 AND IS_DIRECTORY "$ENV{SystemRoot}/Fonts")
-        set_tests_properties(UiComponentsTest MainWindowTest ChatPageTest FramelessWindowTest MessageRendererTest ConversationControllerTest AttachmentControllerTest PROPERTIES ENVIRONMENT "QT_QPA_FONTDIR=$ENV{SystemRoot}/Fonts")
+        set_tests_properties(UiComponentsTest MainWindowTest ChatPageTest FramelessWindowTest MessageRendererTest ConversationControllerTest AttachmentControllerTest ClientDeliveryTest PROPERTIES ENVIRONMENT "QT_QPA_FONTDIR=$ENV{SystemRoot}/Fonts")
     endif()
 
     add_executable(LocalStoreTest tests/localstoretest.cpp)

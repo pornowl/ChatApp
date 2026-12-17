@@ -66,17 +66,23 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
         applyTheme();
     });
 
+    connect(m_sc, &ChatClient::connectionLost, &m_messages, &MessageService::pause);
+    connect(m_sc, &ChatClient::sessionRestored, &m_messages, &MessageService::recover);
+    connect(&m_messages, &MessageService::storageError, this, [this](const QString &reason) {
+        QToolTip::showText(QCursor::pos(), reason, this, QRect(), 4000);
+    });
     connect(m_sc, &ChatClient::messageReceived, &m_messages, &MessageService::handleMessage);
     connect(&m_messages, &MessageService::sendRequested, m_sc, &ChatClient::sendMessage);
     connect(m_sc, &ChatClient::messageReceived, this, &MainWindow::onMessageReceived);
 
     if (!m_store.open(m_my_info.uid))
-        qDebug() << "本地消息库不可用，本次会话不保存历史";
+        qDebug() << "本地消息库不可用，暂停消息发送和接收确认";
     else
     {
         LocalStore::saveAccountInfo(m_my_info.uid, m_my_info.account,
                                 m_my_info.nickname, m_my_info.avatar, m_my_info.signature);
         m_conversations->restore();
+        m_messages.recover();
     }
 
     m_contacts.refresh();

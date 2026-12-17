@@ -5,7 +5,6 @@
 #include <QVBoxLayout>
 #include <QMouseEvent>
 #include <QApplication>
-#include <QRegion>
 
 AvatarButton::AvatarButton(QWidget *parent)
     : QWidget{parent}
@@ -16,11 +15,8 @@ AvatarButton::AvatarButton(QWidget *parent)
     m_avatar = new QLabel(this);
     m_avatar->setGeometry(rect());
     m_avatar->setAlignment(Qt::AlignCenter);
-    // 头像最终必须只保留圆形区域，清理裁剪矩形四角可能残留的背景/阴影。
-    m_avatar->setAttribute(Qt::WA_TranslucentBackground, true);
     m_avatar->setAutoFillBackground(false);
     m_avatar->setStyleSheet(QStringLiteral("background:transparent; border:none;"));
-    m_avatar->setMask(QRegion(m_avatar->rect(), QRegion::Ellipse));
 
     setAvatarString(QStringLiteral("01.png"), QStringLiteral("?"));
 
@@ -95,7 +91,6 @@ void AvatarButton::setAvatarSize(int size)
     const QRect target(0, 0, m_size, m_size);
     setFixedSize(m_size, m_size);
     m_avatar->setGeometry(target);
-    m_avatar->setMask(QRegion(target, QRegion::Ellipse));
     m_camera_btn->setGeometry(target);
     refreshDisplayPixmap();
 }
@@ -105,7 +100,7 @@ void AvatarButton::refreshDisplayPixmap()
     if (m_custom_avatar)
         m_avatar->setPixmap(Avatar::circle(m_pixmap, m_size, m_avatar->devicePixelRatioF()));
     else
-        m_avatar->setPixmap(Avatar::pixmap(m_avatar_name, m_size, m_fallback));
+        m_avatar->setPixmap(Avatar::pixmap(m_avatar_name, m_size, m_fallback, m_avatar->devicePixelRatioF()));
 }
 
 void AvatarButton::setEditable(bool editable)

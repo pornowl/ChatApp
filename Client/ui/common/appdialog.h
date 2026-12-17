@@ -9,7 +9,7 @@ class WindowTitleBar;
 
 namespace DialogLayout {
 constexpr int shadowMargin = 16;
-QFrame *addShadowCard(QDialog *dialog, const QString &name);
+QFrame *addCard(QDialog *dialog, const QString &name, int margin = shadowMargin);
 void centerOnParent(QDialog *dialog);
 }
 

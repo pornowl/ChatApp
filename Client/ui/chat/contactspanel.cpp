@@ -666,7 +666,7 @@ void ContactsPanel::setGroups(const QList<ContactGroupItem> &groups)
 
         auto *avatar = new QLabel(row);
         avatar->setFixedSize(40, 40);
-        avatar->setPixmap(Avatar::pixmap(group.avatar, 40, display));
+        avatar->setPixmap(Avatar::pixmap(group.avatar, 40, display, avatar->devicePixelRatioF()));
         avatar->setAttribute(Qt::WA_TransparentForMouseEvents, true);
 
         auto *name = new ElidedLabel(display, row);

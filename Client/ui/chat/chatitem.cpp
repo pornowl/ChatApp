@@ -84,7 +84,7 @@ void ChatItem::setName(const QString &name)
 void ChatItem::setAvatar(const QString &name, const QString &fallback_text)
 {
     ui->labelAvatar->setText(QString());
-    ui->labelAvatar->setPixmap(Avatar::pixmap(name, ui->labelAvatar->width(), fallback_text));
+    ui->labelAvatar->setPixmap(Avatar::pixmap(name, ui->labelAvatar->width(), fallback_text, ui->labelAvatar->devicePixelRatioF()));
 }
 
 void ChatItem::setUnread(int count)

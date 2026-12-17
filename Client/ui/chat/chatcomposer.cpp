@@ -1,5 +1,6 @@
 #include "chatcomposer.h"
 #include "ui/common/theme.h"
+#include "ui/common/windoweffects.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -141,16 +142,17 @@ void ChatComposer::buildEmojiPanel()
         QStringLiteral("🐱"), QStringLiteral("🐷"), QStringLiteral("🐔"),
     };
 
-    m_emoji_panel = new QWidget(m_input, Qt::Popup);
+    m_emoji_panel = WindowEffects::createPopup(m_input);
     m_emoji_panel->setObjectName(QStringLiteral("emojiPanel"));
     m_emoji_panel->setFixedSize(236, 210);
 
     auto *panel_layout = new QVBoxLayout(m_emoji_panel);
-    panel_layout->setContentsMargins(1, 1, 1, 1);
+    panel_layout->setContentsMargins(1, 8, 1, 8);
     panel_layout->setSpacing(0);
 
     auto *scroll = new QScrollArea(m_emoji_panel);
     scroll->setObjectName(QStringLiteral("emojiScroll"));
+    scroll->viewport()->setAutoFillBackground(false);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -161,7 +163,7 @@ void ChatComposer::buildEmojiPanel()
     auto *content = new QWidget;
     content->setObjectName(QStringLiteral("emojiContent"));
     auto *grid = new QGridLayout(content);
-    grid->setContentsMargins(6, 6, 6, 6);
+    grid->setContentsMargins(6, 0, 6, 0);
     grid->setSpacing(2);
     grid->setAlignment(Qt::AlignTop);
     grid->setSizeConstraint(QLayout::SetMinAndMaxSize);

@@ -17,6 +17,7 @@
 #include "ui/chat/connectionstatusbar.h"
 #include "ui/profile/userprofilepopup.h"
 #include "ui/common/theme.h"
+#include "ui/common/windoweffects.h"
 #include "ui/chat/chatnavigation.h"
 #include "ui/chat/chatcomposer.h"
 #include "ui/chat/conversationlist.h"
@@ -124,7 +125,7 @@ void MainWindow::setupWindow()
 void MainWindow::setupChatComponents()
 {
     ui->btnAvatar->setText(QString());
-    ui->btnAvatar->setIcon(Avatar::icon(m_my_info.avatar, 48, m_my_info.nickname));
+    ui->btnAvatar->setIcon(Avatar::icon(m_my_info.avatar, 42, m_my_info.nickname, ui->btnAvatar->devicePixelRatioF()));
     ui->stackChat->setCurrentWidget(ui->chatHolderPage);
     m_contacts.cacheAvatar(m_my_info.uid, m_my_info.avatar);
 
@@ -262,7 +263,7 @@ void MainWindow::setupContactPresenter()
         m_my_info.nickname = r.nickname;
         m_my_info.signature = r.signature;
         m_my_info.avatar = r.avatar;
-        ui->btnAvatar->setIcon(Avatar::icon(r.avatar, 48, r.nickname));
+        ui->btnAvatar->setIcon(Avatar::icon(r.avatar, 42, r.nickname, ui->btnAvatar->devicePixelRatioF()));
         QToolTip::showText(QCursor::pos(), tr("资料已更新"), this, QRect(), 2500);
     });
 }
@@ -414,7 +415,7 @@ void MainWindow::on_btnQuickAdd_clicked()
     }
 
     const AppTheme &t = AppTheme::instance();
-    auto *menu = new QWidget(this, Qt::Popup);
+    auto *menu = WindowEffects::createPopup(this);
     menu->setObjectName(QStringLiteral("quickAddMenu"));
     menu->setFixedSize(160, 86);
     menu->setStyleSheet(QStringLiteral(

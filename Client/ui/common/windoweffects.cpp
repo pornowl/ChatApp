@@ -1,5 +1,7 @@
 #include "windoweffects.h"
 
+#include <QPainter>
+#include <QStyleOption>
 #include <QWidget>
 
 #ifdef Q_OS_WIN
@@ -19,6 +21,33 @@
 #define DWMWCP_DONOTROUND 1
 #endif
 #endif
+
+namespace {
+class RoundedPopup final : public QWidget
+{
+public:
+    explicit RoundedPopup(QWidget *parent)
+        : QWidget(parent, Qt::Popup | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint)
+    {
+        setAttribute(Qt::WA_TranslucentBackground);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        // 透明顶层窗口跳过系统背景绘制，显式绘制样式表定义的圆角底色和边框。
+        QStyleOption option;
+        option.initFrom(this);
+        QPainter painter(this);
+        style()->drawPrimitive(QStyle::PE_Widget, &option, &painter, this);
+    }
+};
+}
+
+QWidget *WindowEffects::createPopup(QWidget *parent)
+{
+    return new RoundedPopup(parent);
+}
 
 void WindowEffects::apply(QWidget *window, bool dark, bool round_corners)
 {

@@ -1,6 +1,5 @@
 #include "appdialog.h"
 #include "theme.h"
-#include "windoweffects.h"
 #include "windowtitlebar.h"
 
 #include <QFrame>
@@ -9,19 +8,22 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
-QFrame *DialogLayout::addShadowCard(QDialog *dialog, const QString &name)
+QFrame *DialogLayout::addCard(QDialog *dialog, const QString &name, int margin)
 {
     dialog->setAttribute(Qt::WA_TranslucentBackground);
     dialog->setStyleSheet(QStringLiteral("QDialog#%1 { background:transparent; }").arg(dialog->objectName()));
     auto *outer = new QVBoxLayout(dialog);
-    outer->setContentsMargins(shadowMargin, shadowMargin, shadowMargin, shadowMargin);
+    outer->setContentsMargins(margin, margin, margin, margin);
     auto *card = new QFrame(dialog);
     card->setObjectName(name);
     card->setAttribute(Qt::WA_StyledBackground);
-    auto *shadow = new QGraphicsDropShadowEffect(card);
-    shadow->setBlurRadius(24);
-    shadow->setOffset(0, 4);
-    card->setGraphicsEffect(shadow);
+    QGraphicsDropShadowEffect *shadow = nullptr;
+    if (margin > 0) {
+        shadow = new QGraphicsDropShadowEffect(card);
+        shadow->setBlurRadius(24);
+        shadow->setOffset(0, 4);
+        card->setGraphicsEffect(shadow);
+    }
     outer->addWidget(card);
 
     auto refresh = [card, shadow] {
@@ -29,7 +31,8 @@ QFrame *DialogLayout::addShadowCard(QDialog *dialog, const QString &name)
         card->setStyleSheet(QStringLiteral(
             "QFrame#%1 { background:%2; border:1px solid %3; border-radius:14px; }")
             .arg(card->objectName(), t.css(t.windowBg()), t.css(t.borderColor())));
-        shadow->setColor(QColor(0, 0, 0, t.isDark() ? 170 : 110));
+        if (shadow)
+            shadow->setColor(QColor(0, 0, 0, t.isDark() ? 170 : 110));
     };
     QObject::connect(&AppTheme::instance(), &AppTheme::modeChanged, card, refresh);
     refresh();
@@ -50,21 +53,18 @@ AppDialog::AppDialog(QWidget *parent, const QString &name, const QString &title,
     setWindowTitle(title);
     setWindowIcon(QIcon(QStringLiteral(":/app.ico")));
     setWindowModality(Qt::WindowModal);
-    m_surface = this;
-    if (!cardName.isEmpty()) {
-        m_surface = DialogLayout::addShadowCard(this, cardName);
-        const int padding = 2 * DialogLayout::shadowMargin;
-        size += QSize(padding, padding);
-    }
-    setFixedSize(size);
+    const int margin = cardName.isEmpty() ? 0 : DialogLayout::shadowMargin;
+    m_surface = DialogLayout::addCard(this, cardName.isEmpty() ? name + "Card" : cardName, margin);
+    setFixedSize(size + QSize(2 * margin, 2 * margin));
 
     auto *layout = new QVBoxLayout(m_surface);
     layout->setContentsMargins(1, 1, 1, 1);
     layout->setSpacing(0);
     m_titleBar = new WindowTitleBar(title, m_surface);
     m_titleBar->setMaximizeVisible(false);
-    if (m_surface != this)
-        m_titleBar->setStyleSheet(QStringLiteral("QWidget#windowTitleBar { background:transparent; border:none; }"));
+    m_titleBar->setStyleSheet(QStringLiteral(
+        "QWidget#windowTitleBar { background:transparent; border:none; }"
+        "QToolButton#btnTitleClose { border-top-right-radius:13px; }"));
     layout->addWidget(m_titleBar);
     m_body = new QVBoxLayout;
     layout->addLayout(m_body, 1);
@@ -86,10 +86,6 @@ void AppDialog::refreshTheme()
 {
     const auto &t = AppTheme::instance();
     m_titleBar->setDark(t.isDark());
-    if (m_surface == this) {
-        setStyleSheet(QStringLiteral("QDialog#%1 { background:%2; }").arg(objectName(), t.css(t.windowBg())));
-        WindowEffects::apply(this, t.isDark());
-    }
     applyContentTheme();
 }
 

@@ -141,6 +141,7 @@ if(BUILD_TESTING)
     endforeach()
     set_target_properties(AttachmentControllerTest PROPERTIES AUTOUIC_SEARCH_PATHS "${CMAKE_CURRENT_SOURCE_DIR}/ui/windows")
     add_ui_test(UiComponentsTest)
+    add_ui_test(RoundedSurfaceTest)
     add_ui_test(MessageWidgetFactoryTest)
 
     add_client_test(LocalStoreTest ChatStorage)

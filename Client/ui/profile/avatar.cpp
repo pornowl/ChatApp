@@ -2,7 +2,7 @@
 
 #include <QBuffer>
 #include <QPainter>
-#include <QPainterPath>
+#include <QBrush>
 #include <QColor>
 #include <QFont>
 
@@ -36,38 +36,39 @@ QPixmap loadRaw(const QString &name)
     return QPixmap(QStringLiteral(":/avatars/") + name);
 }
 
-QPixmap makeCircle(const QPixmap &src, int size, const QString &fallback_text)
+QPixmap makeCircle(const QPixmap &src, int size, const QString &fallbackText, qreal ratio)
 {
-    QPixmap out(size, size);
+    const int pixels = qRound(size * ratio);
+    if (pixels <= 0)
+        return {};
+
+    QPixmap out(pixels, pixels);
     out.fill(Qt::transparent);
-
     QPainter painter(&out);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-
-    QPainterPath clip;
-    clip.addEllipse(0, 0, size, size);
-    painter.setClipPath(clip);
-
-    if (!src.isNull())
-    {
-        // 等比放大铺满，再居中裁切
-        const QPixmap scaled = src.scaled(size, size, Qt::KeepAspectRatioByExpanding,
-                                          Qt::SmoothTransformation);
-        painter.drawPixmap((size - scaled.width()) / 2, (size - scaled.height()) / 2, scaled);
-    }
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    if (src.isNull())
+        painter.setBrush(QColor(0xcf, 0xd8, 0xe3));
     else
     {
-        // 没有图就用底色 + 首字兜底
-        painter.fillRect(0, 0, size, size, QColor(0xcf, 0xd8, 0xe3));
-        painter.setPen(QColor(0x44, 0x55, 0x66));
-
-        QFont f = painter.font();
-        f.setPixelSize(qMax(10, size / 2));
-        painter.setFont(f);
-        painter.drawText(QRect(0, 0, size, size), Qt::AlignCenter, fallback_text.left(1));
+        // 在物理像素下居中裁切，用画刷直接绘制圆形，保留边缘的半透明像素。
+        const int side = qMin(src.width(), src.height());
+        auto texture = src.copy((src.width() - side) / 2, (src.height() - side) / 2, side, side)
+                           .scaled(pixels, pixels, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        texture.setDevicePixelRatio(1);
+        painter.setBrush(QBrush(texture));
     }
-
+    painter.drawEllipse(QRectF(0, 0, pixels, pixels));
+    if (src.isNull())
+    {
+        painter.setPen(QColor(0x44, 0x55, 0x66));
+        auto font = painter.font();
+        font.setPixelSize(qRound(qMax(10, size / 2) * ratio));
+        painter.setFont(font);
+        painter.drawText(out.rect(), Qt::AlignCenter, fallbackText.left(1));
+    }
+    painter.end();
+    out.setDevicePixelRatio(ratio);
     return out;
 }
 }   // namespace
@@ -77,23 +78,21 @@ QPixmap Avatar::rawPixmap(const QString &name)
     return loadRaw(name);
 }
 
-QPixmap Avatar::pixmap(const QString &name, int size, const QString &fallback_text)
+QPixmap Avatar::pixmap(const QString &name, int size, const QString &fallback_text, qreal devicePixelRatio)
 {
-    return makeCircle(loadRaw(name), size, fallback_text);
+    return makeCircle(loadRaw(name), size, fallback_text, devicePixelRatio);
 }
 
-QIcon Avatar::icon(const QString &name, int size, const QString &fallback_text)
+QIcon Avatar::icon(const QString &name, int size, const QString &fallback_text, qreal devicePixelRatio)
 {
-    return QIcon(Avatar::pixmap(name, size, fallback_text));
+    return QIcon(Avatar::pixmap(name, size, fallback_text, devicePixelRatio));
 }
 
 QPixmap Avatar::circle(const QPixmap &source, int size, qreal devicePixelRatio)
 {
     if (source.isNull())
         return {};
-    auto result = makeCircle(source, qRound(size * devicePixelRatio), {});
-    result.setDevicePixelRatio(devicePixelRatio);
-    return result;
+    return makeCircle(source, size, {}, devicePixelRatio);
 }
 
 QString Avatar::encode(const QPixmap &source)

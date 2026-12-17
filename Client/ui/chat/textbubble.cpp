@@ -124,7 +124,7 @@ TextBubble::TextBubble(QWidget *parent)
     m_avatar->setObjectName(QStringLiteral("labelAvatar"));
     m_avatar->setFixedSize(36, 36);
     m_avatar->setAlignment(Qt::AlignCenter);
-    m_avatar->setStyleSheet("background:#cfd8e3; border-radius:18px; color:#445;");
+    m_avatar->setStyleSheet(QStringLiteral("background:transparent; border:none;"));
 
     m_col = new QVBoxLayout;
     m_col->setSpacing(2);
@@ -186,9 +186,6 @@ TextBubble::~TextBubble()
 void TextBubble::applyTheme()
 {
     const AppTheme &t = AppTheme::instance();
-    m_avatar->setStyleSheet(QStringLiteral(
-        "background:%1; border-radius:18px; color:%2;")
-        .arg(t.css(t.hoverBg()), t.css(t.textSecondary())));
     m_name->setStyleSheet(QStringLiteral("color:%1; font-size:11px;")
                               .arg(t.css(t.textSecondary())));
     m_text->setStyleSheet(QStringLiteral(
@@ -244,12 +241,12 @@ void TextBubble::setHeader(const QString &from, const QDateTime &time, bool is_s
     {
         // 一行代码镜像整行：头像跑到右边、气泡右对齐
         m_row->setDirection(QBoxLayout::RightToLeft);
-        m_avatar->setText(QStringLiteral("我"));
+        setAvatar({}, QStringLiteral("我"));
     }
     else
     {
         m_row->setDirection(QBoxLayout::LeftToRight);
-        m_avatar->setText(from.isEmpty() ? QStringLiteral("?") : from.left(1));
+        setAvatar({}, from.isEmpty() ? QStringLiteral("?") : from.left(1));
     }
     applyTheme();
 }
@@ -419,7 +416,7 @@ void TextBubble::setAvatar(const QString &name, const QString &fallback_text)
         return;
 
     m_avatar->setText(QString());
-    m_avatar->setPixmap(Avatar::pixmap(name, m_avatar->width(), fallback_text));
+    m_avatar->setPixmap(Avatar::pixmap(name, m_avatar->width(), fallback_text, m_avatar->devicePixelRatioF()));
 }
 
 void TextBubble::setSenderProfile(const QString &name, const QString &avatar)

@@ -25,7 +25,7 @@ CreateGroupDialog::CreateGroupDialog(QWidget *parent)
     m_preview = new QLabel(avatar_wrap);
     m_preview->setGeometry(0, 0, 84, 84);
     m_preview->setAlignment(Qt::AlignCenter);
-    m_preview->setPixmap(Avatar::pixmap(QString(), 84, QStringLiteral("群")));
+    m_preview->setPixmap(Avatar::pixmap(QString(), 84, QStringLiteral("群"), m_preview->devicePixelRatioF()));
     m_camera = new CameraIcon(avatar_wrap);
     m_camera->setGeometry(56, 56, 28, 28);
     m_camera->setToolTip(QStringLiteral("上传群头像"));
@@ -61,7 +61,7 @@ CreateGroupDialog::CreateGroupDialog(QWidget *parent)
             m_preview->setPixmap(Avatar::pixmap(QString(), 84,
                                                m_name->text().trimmed().isEmpty()
                                                    ? QStringLiteral("群")
-                                                   : m_name->text().trimmed()));
+                                                   : m_name->text().trimmed(), m_preview->devicePixelRatioF()));
     });
     connect(m_name, &QLineEdit::returnPressed, this, [this]()
     {
@@ -134,6 +134,6 @@ void CreateGroupDialog::chooseAvatar()
     if (data.isEmpty())
         return;
     m_avatarData = data;
-    m_preview->setPixmap(Avatar::pixmap(m_avatarData, 84, groupName()));
+    m_preview->setPixmap(Avatar::pixmap(m_avatarData, 84, groupName(), m_preview->devicePixelRatioF()));
     updateCreateEnabled();
 }

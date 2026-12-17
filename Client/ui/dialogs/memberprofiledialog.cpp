@@ -19,7 +19,7 @@ MemberProfileDialog::MemberProfileDialog(const Protocol::GroupMemberInfo &member
     setObjectName(QStringLiteral("memberProfileDialog"));
     setWindowTitle(QStringLiteral("成员资料"));
     setWindowIcon(QIcon(QStringLiteral(":/app.ico")));
-    m_card = DialogLayout::addShadowCard(this, "memberProfileCard");
+    m_card = DialogLayout::addCard(this, "memberProfileCard");
 
     auto *root = new QVBoxLayout(m_card);
     root->setContentsMargins(16, 16, 16, 16);

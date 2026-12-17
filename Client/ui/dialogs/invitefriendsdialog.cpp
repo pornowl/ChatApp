@@ -101,7 +101,7 @@ InviteFriendsDialog::InviteFriendsDialog(const QList<Protocol::FriendInfo> &cand
         auto *avatar = new QLabel(row);
         avatar->setFixedSize(40, 40);
         avatar->setAlignment(Qt::AlignCenter);
-        avatar->setPixmap(Avatar::pixmap(f.avatar, 40, shown));
+        avatar->setPixmap(Avatar::pixmap(f.avatar, 40, shown, avatar->devicePixelRatioF()));
         row_layout->addWidget(avatar);
 
         auto *text_box = new QVBoxLayout;

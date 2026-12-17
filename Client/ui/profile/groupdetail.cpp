@@ -33,9 +33,9 @@ QString memberShownName(const Protocol::GroupMemberInfo &m)
 }
 
 // 群主头像右下角盖一个“主”字小徽章
-QPixmap memberPixmap(const Protocol::GroupMemberInfo &m, int size)
+QPixmap memberPixmap(const Protocol::GroupMemberInfo &m, int size, qreal ratio)
 {
-    QPixmap pm = Avatar::pixmap(m.avatar, size, memberShownName(m));
+    QPixmap pm = Avatar::pixmap(m.avatar, size, memberShownName(m), ratio);
 
     QPainter painter(&pm);
     painter.setRenderHint(QPainter::Antialiasing, true);
@@ -359,7 +359,7 @@ void GroupDetailWidget::setMemberPresence(qint64 user_id, bool online)
             QListWidgetItem *item = m_grid->item(i);
             if (item && item->data(Qt::UserRole).toLongLong() == user_id)
             {
-                item->setIcon(QIcon(memberPixmap(m, 48)));
+                item->setIcon(QIcon(memberPixmap(m, 48, m_grid->devicePixelRatioF())));
                 break;
             }
         }
@@ -472,7 +472,7 @@ void GroupDetailWidget::rebuildGrid()
 
         auto *item = new QListWidgetItem(m_grid);
         item->setData(Qt::UserRole, m.user_id);
-        item->setIcon(QIcon(memberPixmap(m, 48)));
+        item->setIcon(QIcon(memberPixmap(m, 48, m_grid->devicePixelRatioF())));
         item->setText(shown);
         item->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
         item->setSizeHint(QSize(74, 88));

@@ -7,6 +7,7 @@ class QWidget;
 class WindowEffects
 {
 public:
+    static QWidget *createPopup(QWidget *parent);
     static void apply(QWidget *window, bool dark, bool round_corners = true);
 };
 

@@ -9,11 +9,13 @@
 namespace Avatar
 {
 // size 是目标直径（正方形），返回圆形裁切的头像
-QPixmap pixmap(const QString &name, int size, const QString &fallback_text = QString());
+QPixmap pixmap(const QString &name, int size, const QString &fallback_text = QString(),
+               qreal devicePixelRatio = 1.0);
 QPixmap circle(const QPixmap &source, int size, qreal devicePixelRatio = 1.0);
 QString encode(const QPixmap &source);
 QPixmap rawPixmap(const QString &name);
-QIcon icon(const QString &name, int size, const QString &fallback_text = QString());
+QIcon icon(const QString &name, int size, const QString &fallback_text = QString(),
+               qreal devicePixelRatio = 1.0);
 }
 
 #endif // AVATAR_H

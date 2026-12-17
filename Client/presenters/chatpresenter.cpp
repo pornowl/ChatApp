@@ -26,28 +26,27 @@ QString ChatPresenter::conversationKey(ContactType type, qint64 id)
     return QString(prefix) + QLatin1Char(':') + QString::number(id);
 }
 
-void ChatPresenter::open(ContactType type, qint64 id, const QString &title, qint64 focus_local_id)
+bool ChatPresenter::open(ContactType type, qint64 id, const QString &title, qint64 focus_local_id)
 {
     if (id <= 0)
-        return;
+        return false;
+    bool ok = false;
+    auto history = m_messageRepo.messages(int(type), id, 200, &ok);
+    if (ok && focus_local_id > 0 && std::none_of(history.cbegin(), history.cend(),
+            [focus_local_id](const LocalMessage &m) { return m.local_id == focus_local_id; }))
+    {
+        auto around = m_messageRepo.messagesAround(int(type), id, focus_local_id, 200, &ok);
+        if (!around.isEmpty())
+            history = std::move(around);
+    }
+    if (!ok)
+    {
+        emit storageError(tr("聊天记录读取失败，未切换会话"));
+        return false;
+    }
     m_type = type;
     m_peer = id;
     m_pending_reads.clear();
-
-    QList<LocalMessage> history;
-    if (m_messageRepo.isOpen())
-    {
-        history = m_messageRepo.messages(int(type), id);
-        // 搜索结果可能早于最近一页，仅在需要时重新定位。
-        if (focus_local_id > 0 && std::none_of(history.cbegin(), history.cend(),
-                [focus_local_id](const LocalMessage &m) { return m.local_id == focus_local_id; }))
-        {
-            auto around = m_messageRepo.messagesAround(int(type), id, focus_local_id, 200);
-            if (!around.isEmpty())
-                history = std::move(around);
-        }
-    }
-
     m_view.showConversation(type, id, title, history);
     if (type == ContactType::Friend && id != m_uid)
     {
@@ -56,6 +55,7 @@ void ChatPresenter::open(ContactType type, qint64 id, const QString &title, qint
                 m_pending_reads.insert(m.server_id);
     }
     resume();
+    return true;
 }
 
 void ChatPresenter::clearUnread(const QString &key)
@@ -66,7 +66,11 @@ void ChatPresenter::clearUnread(const QString &key)
 
 void ChatPresenter::restoreUnread()
 {
-    for (const auto &row : m_messageRepo.unreadCounts())
+    bool ok = false;
+    const auto rows = m_messageRepo.unreadCounts(&ok);
+    if (!ok)
+        return emit storageError(tr("未读消息数量读取失败"));
+    for (const auto &row : rows)
     {
         const auto type = static_cast<ContactType>(row.type);
         if (type == ContactType::Friend && m_view.isFriendMuted(row.peer))
@@ -81,26 +85,41 @@ void ChatPresenter::resume()
 {
     if (m_peer <= 0 || !m_view.isChatPageVisible())
         return;
-    clearUnread(currentKey());
-    // 通讯录遮住聊天页时，当前会话仍会追加气泡，返回后才上报已读。
-    // 未读范围可能大于当前历史窗口，按本地落库状态补齐。
-    for (auto id : m_messageRepo.unreadIds(int(m_type), m_peer))
+    bool ok = false;
+    const auto ids = m_messageRepo.unreadIds(int(m_type), m_peer, &ok);
+    if (!ok)
+        return emit storageError(tr("未读消息读取失败"));
+    for (auto id : ids)
+        m_pending_reads.insert(id);
+    while (!m_pending_reads.isEmpty())
     {
-        if (m_type == ContactType::Group)
-            m_messageRepo.setState(int(m_type), id, int(Protocol::MessageState::Read));
-        else
-            m_pending_reads.insert(id);
+        const auto id = *m_pending_reads.cbegin();
+        if (!markRead(m_type, id))
+            return;
+        m_pending_reads.remove(id);
     }
-    const auto pending = std::exchange(m_pending_reads, {});
-    for (qint64 id : pending)
-        m_messages.reportState(id, Protocol::MessageState::Read);
+    clearUnread(currentKey());
+}
+
+bool ChatPresenter::markRead(ContactType type, qint64 id)
+{
+    if (type == ContactType::Friend)
+        return m_messages.reportState(id, Protocol::MessageState::Read);
+    if (m_messageRepo.setState(int(type), id, int(Protocol::MessageState::Read)))
+        return true;
+    emit storageError(tr("群聊阅读进度保存失败"));
+    return false;
 }
 
 bool ChatPresenter::remove(ContactType type, qint64 id)
 {
-    const auto pending = m_messageRepo.pendingOutgoing();
-    if (!m_conversationRepo.deleteConversation(int(type), id))
+    bool ok = false;
+    const auto pending = m_messageRepo.pendingOutgoing(&ok);
+    if (!ok || !m_conversationRepo.deleteConversation(int(type), id))
+    {
+        emit storageError(tr("会话删除失败，聊天记录已保留"));
         return false;
+    }
     for (const auto &row : pending)
         if (row.type == int(type) && row.peer == id)
             m_messages.cancel(row.message.request_id);
@@ -114,10 +133,9 @@ bool ChatPresenter::remove(ContactType type, qint64 id)
     return true;
 }
 
-void ChatPresenter::send(const QString &body, int kind)
+bool ChatPresenter::send(const QString &body, int kind)
 {
-    if (m_peer > 0)
-        m_messages.send(m_type, m_peer, body, kind);
+    return m_peer > 0 && m_messages.send(m_type, m_peer, body, kind);
 }
 
 void ChatPresenter::receive(ContactType type, qint64 peer, const LocalMessage &m, bool profile_missing)
@@ -129,16 +147,8 @@ void ChatPresenter::receive(ContactType type, qint64 peer, const LocalMessage &m
 
     const QString key = conversationKey(type, peer);
     const bool viewing = active && m_view.isChatPageVisible();
-    if (viewing)
-        clearUnread(key);
-    else if (type == ContactType::Group || !m_view.isFriendMuted(peer))
+    if (viewing && m.server_id > 0 && markRead(type, m.server_id))
+        return;
+    if (type == ContactType::Group || !m_view.isFriendMuted(peer))
         m_view.setUnread(key, ++m_unread[key]);
-
-    if (viewing && m.server_id > 0)
-    {
-        if (type == ContactType::Friend)
-            m_messages.reportState(m.server_id, Protocol::MessageState::Read);
-        else
-            m_messageRepo.setState(int(type), m.server_id, int(Protocol::MessageState::Read));
-    }
 }

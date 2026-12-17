@@ -35,8 +35,9 @@ bool ConversationRepository::deleteConversation(int peer_type, qint64 peer_id)
     return transaction.commit();
 }
 
-QList<LocalConversation> ConversationRepository::conversations() const
+QList<LocalConversation> ConversationRepository::conversations(bool *ok) const
 {
+    if (ok) *ok = false;
     QList<LocalConversation> result;
     if (!isOpen())
         return result;
@@ -61,6 +62,9 @@ QList<LocalConversation> ConversationRepository::conversations() const
         c.last_time = q.value(4).toLongLong();
         result.append(c);
     }
+    if (q.lastError().isValid())
+        return {};
+    if (ok) *ok = true;
     return result;
 }
 

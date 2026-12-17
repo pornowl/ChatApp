@@ -79,8 +79,9 @@ MessageSaveResult MessageStore::saveOnce(const MessageWrite &message)
     return ok ? result : MessageSaveResult{};
 }
 
-QList<StoredMessage> MessageStore::undelivered(qint64 to_id, int limit, qint64 after)
+QList<StoredMessage> MessageStore::undelivered(qint64 to_id, int limit, qint64 after, bool *ok)
 {
+    if (ok) *ok = false;
     SqlScope sql_scope(QStringLiteral("message.undelivered"));
 
     QList<StoredMessage> result;
@@ -117,6 +118,9 @@ QList<StoredMessage> MessageStore::undelivered(qint64 to_id, int limit, qint64 a
         result.append(m);
     }
 
+    if (!q.isActive() || q.lastError().isValid())
+        return {};
+    if (ok) *ok = true;
     return result;
 }
 
@@ -223,13 +227,17 @@ bool MessageStore::acknowledge(qint64 recipient, qint64 id, int state, int *effe
     });
 }
 
-QList<Protocol::MessageStatus> MessageStore::receipts(qint64 sender, int limit, qint64 after)
+QList<Protocol::MessageStatus> MessageStore::receipts(qint64 sender, int limit, qint64 after, bool *ok)
 {
+    if (ok) *ok = false;
     auto q = Sql::run("SELECT msg_id,state FROM pending_receipts WHERE sender_id=? AND msg_id>? ORDER BY msg_id LIMIT ?",
                       {sender, after, limit});
     QList<Protocol::MessageStatus> result;
     while (q.next())
         result.append({q.value(0).toLongLong(), q.value(1).toInt(), 0, false, true});
+    if (!q.isActive() || q.lastError().isValid())
+        return {};
+    if (ok) *ok = true;
     return result;
 }
 

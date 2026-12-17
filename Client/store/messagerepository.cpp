@@ -45,9 +45,25 @@ bool MessageRepository::save(int peer_type, qint64 peer_id, const LocalMessage &
         return false;
     auto db = m_database.connection();
     SqlTransaction transaction(db);
-    if (!transaction.started())
-        return false;
+    return transaction.started() && insertMessage(peer_type, peer_id, m) && transaction.commit();
+}
 
+bool MessageRepository::saveLoopback(qint64 peer, const LocalMessage &message)
+{
+    if (!isOpen())
+        return false;
+    auto db = m_database.connection();
+    SqlTransaction transaction(db);
+    LocalMessage echo = message;
+    echo.is_self = false;
+    echo.state = 0;
+    return transaction.started() && insertMessage(0, peer, message)
+        && insertMessage(0, peer, echo) && transaction.commit();
+}
+
+bool MessageRepository::insertMessage(int peer_type, qint64 peer_id, const LocalMessage &m)
+{
+    auto db = m_database.connection();
     QString fileId = QStringLiteral("");
     if (m.kind == 2)
     {
@@ -81,7 +97,7 @@ bool MessageRepository::save(int peer_type, qint64 peer_id, const LocalMessage &
         return false;
     }
     if (q.numRowsAffected() == 0)
-        return transaction.commit();
+        return true;
 
     // 消息与会话摘要必须在同一连接的同一事务中写入。
     QSqlQuery conv(db);
@@ -102,7 +118,7 @@ bool MessageRepository::save(int peer_type, qint64 peer_id, const LocalMessage &
         return false;
     }
 
-    return transaction.commit();
+    return true;
 }
 
 bool MessageRepository::hasServerMessage(int peer_type, qint64 server_id) const
@@ -183,8 +199,9 @@ static LocalMessage readLocalMessage(const QSqlQuery &q)
     return m;
 }
 
-QList<LocalMessage> MessageRepository::messages(int peer_type, qint64 peer_id, int limit) const
+QList<LocalMessage> MessageRepository::messages(int peer_type, qint64 peer_id, int limit, bool *ok) const
 {
+    if (ok) *ok = false;
     QList<LocalMessage> result;
     if (!isOpen() || limit <= 0)
         return result;
@@ -210,12 +227,16 @@ QList<LocalMessage> MessageRepository::messages(int peer_type, qint64 peer_id, i
 
     while (q.next())
         result.append(readLocalMessage(q));
+    if (!q.isActive() || q.lastError().isValid())
+        return {};
+    if (ok) *ok = true;
     return result;
 }
 
 QList<LocalMessage> MessageRepository::messagesAround(int peer_type, qint64 peer_id,
-                                               qint64 focus_local_id, int limit) const
+                                               qint64 focus_local_id, int limit, bool *ok) const
 {
+    if (ok) *ok = false;
     QList<LocalMessage> result;
     if (!isOpen() || focus_local_id <= 0 || limit <= 0)
         return result;
@@ -232,8 +253,13 @@ QList<LocalMessage> MessageRepository::messagesAround(int peer_type, qint64 peer
         q.addBindValue(peer_type);
         q.addBindValue(peer_id);
         q.addBindValue(focus_local_id);
-        if (!q.exec() || !q.next())
-            return result;
+        if (!q.exec())
+            return {};
+        if (!q.next())
+        {
+            if (ok) *ok = !q.lastError().isValid();
+            return {};
+        }
         focus_ts = q.value(0).toLongLong();
     }
 
@@ -261,6 +287,8 @@ QList<LocalMessage> MessageRepository::messagesAround(int peer_type, qint64 peer
         }
         while (q.next())
             result.prepend(readLocalMessage(q));
+        if (q.lastError().isValid())
+            return {};
     }
 
     // 焦点之后的消息
@@ -285,8 +313,11 @@ QList<LocalMessage> MessageRepository::messagesAround(int peer_type, qint64 peer
         }
         while (q.next())
             result.append(readLocalMessage(q));
+        if (q.lastError().isValid())
+            return {};
     }
 
+    if (ok) *ok = true;
     return result;
 }
 
@@ -402,8 +433,9 @@ bool MessageRepository::setState(int peer_type, qint64 server_id, int state)
     return true;
 }
 
-QList<MessageRepository::Outgoing> MessageRepository::pendingOutgoing() const
+QList<MessageRepository::Outgoing> MessageRepository::pendingOutgoing(bool *ok) const
 {
+    if (ok) *ok = false;
     QList<Outgoing> result;
     if (!isOpen())
         return result;
@@ -412,11 +444,15 @@ QList<MessageRepository::Outgoing> MessageRepository::pendingOutgoing() const
                "WHERE is_self=1 AND state=0 AND server_id IS NULL AND length(request_id)>0 ORDER BY local_id"))
         while (q.next())
             result.append({q.value(14).toInt(), q.value(15).toLongLong(), readLocalMessage(q)});
+    if (!q.isActive() || q.lastError().isValid())
+        return {};
+    if (ok) *ok = true;
     return result;
 }
 
-QList<qint64> MessageRepository::pendingReads() const
+QList<qint64> MessageRepository::pendingReads(bool *ok) const
 {
+    if (ok) *ok = false;
     QList<qint64> result;
     if (!isOpen())
         return result;
@@ -424,6 +460,9 @@ QList<qint64> MessageRepository::pendingReads() const
     if (q.exec("SELECT server_id FROM messages WHERE read_pending=1 ORDER BY server_id"))
         while (q.next())
             result.append(q.value(0).toLongLong());
+    if (!q.isActive() || q.lastError().isValid())
+        return {};
+    if (ok) *ok = true;
     return result;
 }
 
@@ -437,8 +476,9 @@ bool MessageRepository::confirmRead(qint64 id)
     return q.exec();
 }
 
-std::optional<int> MessageRepository::storedState(int type, qint64 id, bool self) const
+std::optional<int> MessageRepository::storedState(int type, qint64 id, bool self, bool *ok) const
 {
+    if (ok) *ok = false;
     if (!isOpen() || id <= 0)
         return {};
     QSqlQuery q(m_database.connection());
@@ -446,13 +486,18 @@ std::optional<int> MessageRepository::storedState(int type, qint64 id, bool self
     q.addBindValue(type);
     q.addBindValue(id);
     q.addBindValue(int(self));
-    if (!q.exec() || !q.next())
+    if (!q.exec())
+        return {};
+    const bool found = q.next();
+    if (ok) *ok = !q.lastError().isValid();
+    if (!found)
         return {};
     return q.value(0).toInt();
 }
 
-QList<MessageRepository::Unread> MessageRepository::unreadCounts() const
+QList<MessageRepository::Unread> MessageRepository::unreadCounts(bool *ok) const
 {
+    if (ok) *ok = false;
     QList<Unread> result;
     if (!isOpen())
         return result;
@@ -462,11 +507,15 @@ QList<MessageRepository::Unread> MessageRepository::unreadCounts() const
                "AND server_id IS NOT NULL GROUP BY peer_type,peer_id"))
         while (q.next())
             result.append({q.value(0).toInt(), q.value(1).toLongLong(), q.value(2).toInt()});
+    if (!q.isActive() || q.lastError().isValid())
+        return {};
+    if (ok) *ok = true;
     return result;
 }
 
-QList<qint64> MessageRepository::unreadIds(int type, qint64 peer) const
+QList<qint64> MessageRepository::unreadIds(int type, qint64 peer, bool *ok) const
 {
+    if (ok) *ok = false;
     QList<qint64> result;
     if (!isOpen())
         return result;
@@ -478,15 +527,23 @@ QList<qint64> MessageRepository::unreadIds(int type, qint64 peer) const
     if (q.exec())
         while (q.next())
             result.append(q.value(0).toLongLong());
+    if (!q.isActive() || q.lastError().isValid())
+        return {};
+    if (ok) *ok = true;
     return result;
 }
 
-bool MessageRepository::hasRequest(const QString &request) const
+bool MessageRepository::hasRequest(const QString &request, bool *ok) const
 {
+    if (ok) *ok = false;
     if (!isOpen())
         return false;
     QSqlQuery q(m_database.connection());
     q.prepare("SELECT 1 FROM messages WHERE is_self=1 AND request_id=?");
     q.addBindValue(request);
-    return q.exec() && q.next();
+    if (!q.exec())
+        return false;
+    const bool found = q.next();
+    if (ok) *ok = !q.lastError().isValid();
+    return found;
 }

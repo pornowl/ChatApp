@@ -4,7 +4,6 @@
 #include "repositories/groupmessagerepository.h"
 #include "messagewriteerror.h"
 #include "repositories/friendrepository.h"
-#include "repositories/userrepository.h"
 #include "messagestore.h"
 #include "logger.h"
 #include "servermetrics.h"
@@ -25,7 +24,10 @@ void MessageService::deliverOfflineMessages(QTcpSocket *sc, qint64 user_id)
 void MessageService::sendReceipts(QTcpSocket *socket, qint64 userId)
 {
     constexpr int limit = 100;
-    const auto batch = MessageStore::receipts(userId, limit, m_gateway.session(socket).receiptBatchEnd);
+    bool ok = false;
+    const auto batch = MessageStore::receipts(userId, limit, m_gateway.session(socket).receiptBatchEnd, &ok);
+    if (!ok)
+        return reportOperationError(m_gateway, socket, {}, QStringLiteral("消息回执读取失败，请稍后重新登录"));
     m_gateway.session(socket).receiptBatchEnd = batch.size() == limit ? batch.last().msg_id : 0;
     for (const auto &status : batch)
         m_gateway.sendMessage(socket, {Protocol::MessageType::Message_status, {}, status.toJson()});
@@ -34,7 +36,10 @@ void MessageService::sendReceipts(QTcpSocket *socket, qint64 userId)
 void MessageService::sendPendingBatch(QTcpSocket *sc, qint64 user_id)
 {
     constexpr int limit = 32;
-    const auto pending = MessageStore::undelivered(user_id, limit, m_gateway.session(sc).directBatchEnd);
+    bool ok = false;
+    const auto pending = MessageStore::undelivered(user_id, limit, m_gateway.session(sc).directBatchEnd, &ok);
+    if (!ok)
+        return reportOperationError(m_gateway, sc, {}, QStringLiteral("离线私聊读取失败，请稍后重新登录"));
     m_gateway.session(sc).directBatchEnd = pending.size() == limit ? pending.last().msg_id : 0;
     for (const StoredMessage &m : pending)
     {
@@ -78,57 +83,23 @@ void MessageService::handleSingleChatMsg(QTcpSocket *sc, const Protocol::Message
     // 单聊权限由服务端好友关系决定，客户端本地缓存不参与鉴权
     if (req->to_id != me.m_user_id)
     {
-        const auto blocked = FriendRepository::blocked(me.m_user_id, req->to_id);
-        if (!blocked)
+        using Permission = FriendRepository::ChatPermission;
+        switch (FriendRepository::chatPermission(me.m_user_id, req->to_id))
         {
-            LOG_DEBUG() << "非好友单聊被拒绝 from =" << me.m_user_id << "to =" << req->to_id;
-            Protocol::OperationResult denied;
-            denied.ok = false;
-            denied.message = QStringLiteral("消息发送失败，你还不是对方好友");
-            Protocol::MessageData out;
-            out.type = Protocol::MessageType::Operation_result;
-            out.request_id = msg.request_id;
-            out.data = denied.toJson();
-            m_gateway.sendMessage(sc, out);
-            return;
-        }
-        if (*blocked)
-        {
-            Protocol::OperationResult denied;
-            denied.ok = false;
-            denied.message = QStringLiteral("消息发送失败，你已拉黑对方");
-            Protocol::MessageData out;
-            out.type = Protocol::MessageType::Operation_result;
-            out.request_id = msg.request_id;
-            out.data = denied.toJson();
-            m_gateway.sendMessage(sc, out);
-            return;
-        }
-
-        if (FriendRepository::blocked(req->to_id, me.m_user_id).value_or(false))
-        {
-            Protocol::OperationResult denied;
-            denied.ok = false;
-            denied.message = QStringLiteral("消息发送失败，对方拒收消息");
-            Protocol::MessageData out;
-            out.type = Protocol::MessageType::Operation_result;
-            out.request_id = msg.request_id;
-            out.data = denied.toJson();
-            m_gateway.sendMessage(sc, out);
-            return;
+        case Permission::QueryFailed:
+            return reportMessageWriteError(m_gateway, sc, msg.request_id, MessageSaveStatus::Failed);
+        case Permission::NotFriends:
+            return reportOperationError(m_gateway, sc, msg.request_id, QStringLiteral("消息发送失败，你还不是对方好友"));
+        case Permission::BlockedBySelf:
+            return reportOperationError(m_gateway, sc, msg.request_id, QStringLiteral("消息发送失败，你已拉黑对方"));
+        case Permission::BlockedByPeer:
+            return reportOperationError(m_gateway, sc, msg.request_id, QStringLiteral("消息发送失败，对方拒收消息"));
+        case Permission::Allowed:
+            break;
         }
     }
 
     SqlScope sql_scope(QStringLiteral("chat.single"));
-
-    // 查一下对方当前的账号，仅用于日志/展示
-    const auto targetAccount = UserRepository::account(req->to_id);
-    if (!targetAccount)
-    {
-        LOG_DEBUG() << "目标用户不存在: " << req->to_id;
-        return;
-    }
-
     // 转发时补上"发送者是谁 + 服务端时间"，接收方靠 id 而不是账号认人
     Protocol::SingleChatPush push;
     push.from_id = me.m_user_id;
@@ -160,7 +131,7 @@ void MessageService::handleSingleChatMsg(QTcpSocket *sc, const Protocol::Message
     else
     {
         LOG_DEBUG() << "目标用户不在线，消息已存为离线: " << req->to_id
-                 << "(" << *targetAccount << ") msg_id =" << push.msg_id;
+                 << "msg_id =" << push.msg_id;
     }
 
     // 回执给发送方：自己发给自己时 target 就是 sc，上面已经发过了，不重复发

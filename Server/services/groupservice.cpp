@@ -87,7 +87,7 @@ void GroupService::pushGroupListToMembers(qint64 group_id)
     const QHash<qint64, Protocol::GroupListResponse> lists = GroupRepository::buildGroupLists(ids);
     for (qint64 id : ids)
     {
-        if (QTcpSocket *sc = m_gateway.findSocketByUserId(id))
+        if (auto *sc = m_gateway.findSocketByUserId(id); sc && lists.contains(id))
             sendGroupListResult(sc, lists.value(id));
     }
 }
@@ -120,6 +120,8 @@ void GroupService::sendGroupList(QTcpSocket *sc)
         return;
 
     const QHash<qint64, Protocol::GroupListResponse> lists = GroupRepository::buildGroupLists({me});
+    if (!lists.contains(me))
+        return reportOperationError(m_gateway, sc, {}, QStringLiteral("群聊列表加载失败，请稍后刷新"));
     sendGroupListResult(sc, lists.value(me));
 }
 
@@ -132,11 +134,12 @@ void GroupService::handleGroupChatMsg(QTcpSocket *sc, const Protocol::MessageDat
     if (!req || me.m_user_id <= 0)
         return;
 
-    if (!GroupRepository::isGroupMember(req->group_id, me.m_user_id))
-    {
-        LOG_DEBUG() << "非群成员发群消息:" << me.m_user_id << "group" << req->group_id;
-        return;
-    }
+    bool loaded = false;
+    const auto members = GroupRepository::groupMemberIds(req->group_id, &loaded);
+    if (!loaded)
+        return reportMessageWriteError(m_gateway, sc, msg.request_id, MessageSaveStatus::Failed);
+    if (!members.contains(me.m_user_id))
+        return reportOperationError(m_gateway, sc, msg.request_id, QStringLiteral("消息发送失败，你不是群成员"));
 
     Protocol::GroupChatPush push;
     push.group_id      = req->group_id;
@@ -151,9 +154,6 @@ void GroupService::handleGroupChatMsg(QTcpSocket *sc, const Protocol::MessageDat
     push.ack_required = true;
     QList<QTcpSocket *> recipients;
 
-    const auto members = GroupRepository::groupMemberIds(req->group_id);
-    if (members.isEmpty())
-        return;
     for (qint64 member_id : members)
     {
         if (auto *member_sc = m_gateway.findSocketByUserId(member_id))
@@ -204,7 +204,10 @@ void GroupService::deliverOfflineGroupMessages(QTcpSocket *sc, qint64 user_id)
 void GroupService::sendPendingBatch(SessionGateway &gateway, QTcpSocket *socket, qint64 userId)
 {
     constexpr int limit = 32;
-    const auto batch = GroupMessageRepository::pending(userId, limit, gateway.session(socket).groupBatchEnd);
+    bool ok = false;
+    const auto batch = GroupMessageRepository::pending(userId, limit, gateway.session(socket).groupBatchEnd, &ok);
+    if (!ok)
+        return reportOperationError(gateway, socket, {}, QStringLiteral("离线群聊读取失败，请稍后重新登录"));
     gateway.session(socket).groupBatchEnd = batch.size() == limit ? batch.last().msg_id : 0;
     for (const auto &push : batch)
         gateway.sendMessage(socket, {Protocol::MessageType::Group_chat, {}, push.toJson()});

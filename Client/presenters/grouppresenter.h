@@ -23,7 +23,7 @@ public:
     void dissolve(qint64 id);
     void transfer(qint64 id, qint64 member);
     void removeMember(qint64 id, qint64 member);
-    void setRemark(qint64 id, const QString &remark);
+    bool setRemark(qint64 id, const QString &remark);
     void setNickname(qint64 id, const QString &nickname, const QString &fallback,
                      const QHash<qint64, Protocol::GroupMemberInfo> &members);
     void invite(qint64 id, const QList<qint64> &users, const QString &nickname);
@@ -39,6 +39,7 @@ public:
     QString nickname(qint64 id, const QString &fallback = {}) const;
 
 signals:
+    void storageError(const QString &reason);
     void changed();
     void listReady(const QList<Protocol::GroupInfo> &groups);
     void created(const Protocol::GroupCreateResult &result);

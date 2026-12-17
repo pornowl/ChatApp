@@ -22,13 +22,14 @@ public:
     void restore();
     void open(ContactType type, qint64 id, const QString &fallback = {}, qint64 localId = 0);
     void resume() { m_chat.resume(); }
-    void send(const QString &body, int kind);
+    bool send(const QString &body, int kind);
     ContactType peerType() const { return m_chat.peerType(); }
     qint64 peerId() const { return m_chat.peerId(); }
     QString currentKey() const { return m_chat.currentKey(); }
     QString displayName(ContactType type, qint64 id) const;
 
 signals:
+    void storageError(const QString &reason);
     void opening();
     void activeRemoved();
 

@@ -38,6 +38,7 @@ public:
     Panel panel(const GroupPresenter &groups) const;
 
 signals:
+    void storageError(const QString &reason);
     void changed();
     void listReady(const QList<Protocol::FriendInfo> &friends, const QSet<qint64> &added);
     void removed(qint64 uid, bool ok, const QString &error);

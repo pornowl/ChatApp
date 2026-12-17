@@ -21,8 +21,9 @@ static Protocol::FriendInfo readFriend(const QSqlQuery &q)
     return info;
 }
 
-QList<Protocol::FriendRequestPush> pendingRequests(qint64 userId)
+QList<Protocol::FriendRequestPush> pendingRequests(qint64 userId, bool *ok)
 {
+    if (ok) *ok = false;
     auto q = Sql::run("SELECT fr.from_id,u.account,u.nickname,fr.message,fr.created_at "
                       "FROM friend_requests fr JOIN users u ON u.user_id=fr.from_id "
                       "WHERE fr.to_id=? AND fr.status=0 ORDER BY fr.created_at DESC,fr.req_id DESC", {userId});
@@ -37,6 +38,9 @@ QList<Protocol::FriendRequestPush> pendingRequests(qint64 userId)
         push.ts            = q.value(4).toLongLong();
         requests.append(push);
     }
+    if (!q.isActive() || q.lastError().isValid())
+        return {};
+    if (ok) *ok = true;
     return requests;
 }
 
@@ -48,6 +52,8 @@ std::optional<QList<Protocol::FriendInfo>> list(qint64 userId)
     QList<Protocol::FriendInfo> result;
     while (q.next())
         result.append(readFriend(q));
+    if (q.lastError().isValid())
+        return std::nullopt;
     return result;
 }
 
@@ -57,6 +63,20 @@ std::optional<Protocol::FriendInfo> profile(qint64 userId, qint64 friendId)
     if (!q.next())
         return std::nullopt;
     return readFriend(q);
+}
+
+ChatPermission chatPermission(qint64 sender, qint64 recipient)
+{
+    auto q = Sql::run("SELECT a.blocked,b.blocked FROM friends a JOIN friends b "
+                      "ON b.user_id=a.friend_id AND b.friend_id=a.user_id "
+                      "WHERE a.user_id=? AND a.friend_id=?", {sender, recipient});
+    if (!q.isActive())
+        return ChatPermission::QueryFailed;
+    if (!q.next())
+        return q.lastError().isValid() ? ChatPermission::QueryFailed : ChatPermission::NotFriends;
+    if (q.value(0).toBool())
+        return ChatPermission::BlockedBySelf;
+    return q.value(1).toBool() ? ChatPermission::BlockedByPeer : ChatPermission::Allowed;
 }
 
 std::optional<bool> blocked(qint64 userId, qint64 friendId)

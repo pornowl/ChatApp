@@ -5,9 +5,11 @@
 
 namespace FriendRepository {
 
-QList<Protocol::FriendRequestPush> pendingRequests(qint64 userId);
+QList<Protocol::FriendRequestPush> pendingRequests(qint64 userId, bool *ok = nullptr);
 std::optional<QList<Protocol::FriendInfo>> list(qint64 userId);
 std::optional<Protocol::FriendInfo> profile(qint64 userId, qint64 friendId);
+enum class ChatPermission { Allowed, NotFriends, BlockedBySelf, BlockedByPeer, QueryFailed };
+ChatPermission chatPermission(qint64 sender, qint64 recipient);
 std::optional<bool> blocked(qint64 userId, qint64 friendId);
 bool areFriends(qint64 userId, qint64 friendId);
 bool hasPendingRequest(qint64 from, qint64 to);

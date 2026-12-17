@@ -97,8 +97,8 @@ void AttachmentController::finishUpload(const QString &conversation, const QJson
 
 void AttachmentController::finishDownload(const QString &id, const QString &path)
 {
-    if (m_messages.isOpen())
-        m_messages.markFileDownloaded(id, path);
+    if (!m_messages.markFileDownloaded(id, path))
+        emit storageError(tr("文件已下载，本地下载记录保存失败"));
     m_page.timeline()->markDownloaded(id);
 }
 

@@ -361,7 +361,11 @@ void DetailPageController::onGroupNameSubmitted(const QString &name)
         return;
 
     const QString remark = name.trimmed();
-    m_groups.setRemark(m_detail_group_id, remark);
+    if (!m_groups.setRemark(m_detail_group_id, remark))
+    {
+        m_group_detail->showStatus(tr("群备注保存失败，请检查本地数据库后重试"), true);
+        return;
+    }
 
     m_group_detail->setGroupRemark(remark);
     m_group_detail->endGroupNameEdit();

@@ -13,7 +13,7 @@ public:
     bool deleteConversation(int peer_type, qint64 peer_id);
 
     // 按最后消息时间降序取全部会话
-    QList<LocalConversation> conversations() const;
+    QList<LocalConversation> conversations(bool *ok = nullptr) const;
 
     // 更新/创建会话行（收到好友列表、收到消息时调用）
     bool upsertConversation(int peer_type, qint64 peer_id, const QString &name);

@@ -17,6 +17,7 @@ public:
                          FileTransferService &files, MessageRepository &messages);
 
 signals:
+    void storageError(const QString &reason);
     void warning(const QString &title, const QString &reason);
 
 protected:

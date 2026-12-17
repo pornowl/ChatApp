@@ -82,8 +82,8 @@ void ContactPresenter::handleMessage(const Protocol::MessageData &msg)
         const auto res = Protocol::FriendListResponse::fromJson(msg.data);
         if (!res)
             break;
-        if (m_friendRepo.isOpen())
-            m_friendRepo.upsertUserProfiles(res->friends);
+        if (!m_friendRepo.upsertUserProfiles(res->friends))
+            emit storageError(tr("资料已更新，本地缓存保存失败"));
         const QSet<qint64> previous(m_friend_order.cbegin(), m_friend_order.cend());
         QSet<qint64> added;
         m_friends.clear();
@@ -136,8 +136,8 @@ void ContactPresenter::handleMessage(const Protocol::MessageData &msg)
             if (r->ok)
             {
                 cacheAvatar(m_uid, r->avatar);
-                if (m_friendRepo.isOpen())
-                    LocalStore::saveAccountInfo(m_uid, r->account, r->nickname, r->avatar, r->signature);
+                if (!LocalStore::saveAccountInfo(m_uid, r->account, r->nickname, r->avatar, r->signature))
+                    emit storageError(tr("资料已更新，本地缓存保存失败"));
             }
             emit selfUpdated(*r);
         }
@@ -152,8 +152,8 @@ void ContactPresenter::handleMessage(const Protocol::MessageData &msg)
             info.signature = p->signature;
             info.avatar = p->avatar;
             cacheAvatar(info.id, info.avatar);
-            if (m_friendRepo.isOpen())
-                m_friendRepo.upsertUserProfiles({info});
+            if (!m_friendRepo.upsertUserProfiles({info}))
+                emit storageError(tr("资料已更新，本地缓存保存失败"));
             if (m_friends.contains(info.id))
                 m_friends[info.id] = info;
             emit profileReady(info);
@@ -184,8 +184,8 @@ void ContactPresenter::handleMessage(const Protocol::MessageData &msg)
             m_online_by_user[f.id] = f.online;
             cacheAvatar(f.id, f.avatar);
             m_friends.insert(f.id, f);
-            if (m_friendRepo.isOpen())
-                m_friendRepo.upsertUserProfiles({f});
+            if (!m_friendRepo.upsertUserProfiles({f}))
+                emit storageError(tr("资料已更新，本地缓存保存失败"));
             emit profileReady(f);
             emit changed();
         }
@@ -202,8 +202,8 @@ void ContactPresenter::handleMessage(const Protocol::MessageData &msg)
                     f.muted = r->muted;
                     f.blocked = r->blocked;
                 }
-                if (m_friendRepo.isOpen())
-                    m_friendRepo.updateFriendSettings(r->uid, r->remark, r->muted, r->blocked);
+                if (!m_friendRepo.updateFriendSettings(r->uid, r->remark, r->muted, r->blocked))
+                    emit storageError(tr("资料已更新，本地缓存保存失败"));
                 emit changed();
             }
             emit settingsSaved(*r);

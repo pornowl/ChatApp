@@ -127,13 +127,15 @@ void GroupPresenter::removeMember(qint64 id, qint64 member)
         emit status(id, tr("未连接服务器"), true);
 }
 
-void GroupPresenter::setRemark(qint64 id, const QString &remark)
+bool GroupPresenter::setRemark(qint64 id, const QString &remark)
 {
-    m_remarks[id] = remark.trimmed();
-    if (m_groupRepo.isOpen())
-        m_groupRepo.setGroupRemark(id, m_remarks.value(id));
+    const auto value = remark.trimmed();
+    if (!m_groupRepo.setGroupRemark(id, value))
+        return false;
+    m_remarks[id] = value;
     emit infoChanged(id);
     emit changed();
+    return true;
 }
 
 void GroupPresenter::setNickname(qint64 id, const QString &nickname, const QString &fallback,
@@ -259,15 +261,16 @@ void GroupPresenter::handleMessage(const Protocol::MessageData &msg)
     case MessageType::Group_list_result:
         if (const auto r = Protocol::GroupListResponse::fromJson(msg.data))
         {
-            if (m_groupRepo.isOpen())
-                m_groupRepo.upsertGroups(r->groups);
+            const bool cached = m_groupRepo.upsertGroups(r->groups);
+            if (!cached)
+                emit storageError(tr("群列表已获取，本地缓存更新失败"));
             m_order.clear();
             for (const auto &g : r->groups)
             {
                 const auto id = g.group_id;
                 m_order.append(id);
                 m_groups[id] = g;
-                if (m_groupRepo.isOpen())
+                if (cached)
                     m_remarks[id] = m_groupRepo.groupRemark(id);
                 const int local = m_groupRepo.groupProfileVersion(id);
                 if (!m_synced || local <= 0 || local < g.profile_version)
@@ -287,12 +290,8 @@ void GroupPresenter::handleMessage(const Protocol::MessageData &msg)
                 return emit status(id, r->err, true);
             m_groups[id] = {id, r->owner_id, r->group_name, r->group_avatar,
                             int(r->members.size()), r->profile_version};
-            if (m_groupRepo.isOpen())
-            {
-                m_groupRepo.replaceGroupProfiles(id, r->profile_version, r->members);
-                m_groupRepo.updateGroupInfo(id, r->group_name, r->owner_id, r->members.size(),
-                                        r->profile_version, r->group_avatar);
-            }
+            if (!m_groupRepo.saveSnapshot(m_groups[id], r->members))
+                emit storageError(tr("群成员资料已获取，本地缓存更新失败"));
             for (const auto &member : r->members)
                 if (member.user_id == m_uid)
                     m_nicknames[id] = member.group_nickname;

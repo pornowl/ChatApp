@@ -25,6 +25,7 @@ public:
     void refreshProfiles(ContactType type, qint64 peer);
 
 signals:
+    void storageError(const QString &reason);
     void imageRequested(const QString &fileId);
 
 private:

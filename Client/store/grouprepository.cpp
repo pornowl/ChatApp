@@ -17,6 +17,11 @@ bool GroupRepository::upsertGroups(const QList<Protocol::GroupInfo> &groups)
     if (!transaction.started())
         return false;
 
+    return writeGroups(db, groups) && transaction.commit();
+}
+
+bool GroupRepository::writeGroups(QSqlDatabase &db, const QList<Protocol::GroupInfo> &groups)
+{
     QSqlQuery q(db);
     q.prepare("INSERT INTO group_info(group_id, name, avatar, owner_id, member_count, profile_version, updated_at) "
               "VALUES (?, ?, ?, ?, ?, ?, ?) "
@@ -43,7 +48,7 @@ bool GroupRepository::upsertGroups(const QList<Protocol::GroupInfo> &groups)
         q.finish();
     }
 
-    return transaction.commit();
+    return true;
 }
 
 bool GroupRepository::groupInfo(qint64 group_id, Protocol::GroupInfo &out) const
@@ -92,7 +97,7 @@ bool GroupRepository::setGroupRemark(qint64 group_id, const QString &remark)
     q.addBindValue(remark.isNull() ? QStringLiteral("") : remark);
     q.addBindValue(QDateTime::currentMSecsSinceEpoch());
     q.addBindValue(group_id);
-    return q.exec();
+    return q.exec() && q.numRowsAffected() == 1;
 }
 
 bool GroupRepository::updateGroupInfo(qint64 group_id, const QString &name, qint64 owner_id,
@@ -109,7 +114,20 @@ bool GroupRepository::updateGroupInfo(qint64 group_id, const QString &name, qint
 }
 
 bool GroupRepository::replaceGroupProfiles(qint64 group_id, int version,
-                                      const QList<Protocol::GroupMemberInfo> &members)
+                                           const QList<Protocol::GroupMemberInfo> &members)
+{
+    return replaceSnapshot(group_id, version, members, nullptr);
+}
+
+bool GroupRepository::saveSnapshot(const Protocol::GroupInfo &info,
+                                   const QList<Protocol::GroupMemberInfo> &members)
+{
+    return replaceSnapshot(info.group_id, info.profile_version, members, &info);
+}
+
+bool GroupRepository::replaceSnapshot(qint64 group_id, int version,
+                                      const QList<Protocol::GroupMemberInfo> &members,
+                                      const Protocol::GroupInfo *info)
 {
     if (!isOpen() || group_id <= 0)
         return false;
@@ -178,7 +196,8 @@ bool GroupRepository::replaceGroupProfiles(qint64 group_id, int version,
         return false;
     }
 
-    return snapshot.commit();
+    // 资料、成员与版本必须一起提交，避免重连时把半份缓存当作最新版本。
+    return (!info || writeGroups(db, {*info})) && snapshot.commit();
 }
 
 bool GroupRepository::groupMemberProfile(qint64 group_id, qint64 user_id,

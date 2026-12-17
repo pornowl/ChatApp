@@ -143,9 +143,9 @@ void MessageRenderer::restoreFile(TextBubble *bubble, const LocalMessage &m)
     if (QFileInfo(path).isFile())
     {
         bubble->setFileDownloaded();
-        if (m_store.isOpen() && (!m.file_downloaded || path != m.file_path))
-            m_store.messageRepo.markFileDownloaded(id, path);
+        if ((!m.file_downloaded || path != m.file_path) && !m_store.messageRepo.markFileDownloaded(id, path))
+            emit storageError(tr("本地下载记录保存失败"));
     }
-    else if (m.file_downloaded && m_store.isOpen())
-        m_store.messageRepo.clearFileDownloaded(id);
+    else if (m.file_downloaded && !m_store.messageRepo.clearFileDownloaded(id))
+        emit storageError(tr("本地下载记录清除失败"));
 }

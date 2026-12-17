@@ -1,5 +1,6 @@
 // 群管理：创建/搜索/申请/审批、邀请、改名、群昵称设置。
 #include "groupservice.h"
+#include "messagewriteerror.h"
 #include "repositories/grouprepository.h"
 #include "repositories/userrepository.h"
 #include "repositories/friendrepository.h"
@@ -190,8 +191,12 @@ void GroupService::sendGroupRequestList(QTcpSocket *sc, qint64 user_id,
 {
     Protocol::GroupRequestList list;
 
-    if (user_id > 0)
-        list.requests = GroupRepository::pendingRequests(user_id);
+    if (user_id <= 0)
+        return;
+    bool ok = false;
+    list.requests = GroupRepository::pendingRequests(user_id, &ok);
+    if (!ok)
+        return reportOperationError(m_gateway, sc, request_id, QStringLiteral("入群申请读取失败，请稍后刷新"));
 
     Protocol::MessageData out;
     out.type = Protocol::MessageType::Group_request_list_result;
@@ -239,7 +244,13 @@ void GroupService::handleGroupRequestReplyMsg(QTcpSocket *sc, const Protocol::Me
     const auto result = GroupRepository::reply(reply->group_id, reply->from_id, reply->accept,
                                                QDateTime::currentMSecsSinceEpoch());
     if (result == GroupRepository::ReplyResult::Failed)
+    {
+        const auto owner = me.m_user_id;
+        reportOperationError(m_gateway, sc, msg.request_id, QStringLiteral("入群申请处理失败，请稍后重试"));
+        if (m_gateway.connected(sc))
+            sendGroupRequestList(sc, owner);
         return;
+    }
     if (result == GroupRepository::ReplyResult::AlreadyHandled)
     {
         // 已被其他请求处理过，刷新一下列表即可
@@ -771,7 +782,8 @@ void GroupService::handleGroupDissolveMsg(QTcpSocket *sc, const Protocol::Messag
             {
                 if (QTcpSocket *member_sc = m_gateway.findSocketByUserId(id))
                 {
-                    sendGroupListResult(member_sc, lists.value(id));
+                    if (lists.contains(id))
+                        sendGroupListResult(member_sc, lists.value(id));
                     m_gateway.sendFrame(member_sc, frame);
                 }
             }

@@ -881,12 +881,14 @@ struct OperationResult
 {
     bool    ok = false;
     QString message;
+    bool retryable = false;
 
     QJsonObject toJson() const
     {
         QJsonObject obj;
         obj[Field::RES] = ok;
         obj[Field::MESSAGE] = message;
+        if (retryable) obj["retryable"] = true;
         return obj;
     }
 
@@ -894,7 +896,8 @@ struct OperationResult
     {
         if (!obj.contains(Field::RES) || !obj[Field::RES].isBool())
             return std::nullopt;
-        return OperationResult{obj[Field::RES].toBool(), obj[Field::MESSAGE].toString()};
+        return OperationResult{obj[Field::RES].toBool(), obj[Field::MESSAGE].toString(),
+                               obj.value("retryable").toBool()};
     }
 };
 

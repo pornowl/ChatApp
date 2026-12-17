@@ -22,6 +22,7 @@ public:
     bool setGroupRemark(qint64 group_id, const QString &remark);
 
     // 群成员资料本地缓存：整群快照按 version 覆盖，退群成员保留 active=0 供历史消息渲染
+    bool saveSnapshot(const Protocol::GroupInfo &info, const QList<Protocol::GroupMemberInfo> &members);
     bool replaceGroupProfiles(qint64 group_id, int version,
                               const QList<Protocol::GroupMemberInfo> &members);
 
@@ -31,5 +32,8 @@ public:
     int groupProfileVersion(qint64 group_id) const;
 
 private:
+    static bool writeGroups(QSqlDatabase &db, const QList<Protocol::GroupInfo> &groups);
+    bool replaceSnapshot(qint64 group_id, int version, const QList<Protocol::GroupMemberInfo> &members,
+                         const Protocol::GroupInfo *info);
     const LocalDatabase &m_database;
 };

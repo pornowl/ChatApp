@@ -15,9 +15,9 @@ public:
     void cancel(const QString &request) { m_retry.finish(request); }
     void pause();
     void recover();
-    void send(ContactType type, qint64 peer, const QString &body, int kind);
+    bool send(ContactType type, qint64 peer, const QString &body, int kind);
     void handleMessage(const Protocol::MessageData &msg);
-    void reportState(qint64 id, Protocol::MessageState state);
+    bool reportState(qint64 id, Protocol::MessageState state);
     void reject(const QString &request, const QString &reason);
 
 signals:

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+#include <utility>
 #include <QObject>
 #include <QTimer>
 #include <QImage>
@@ -14,6 +16,8 @@ public:
     ChatComposer(QTextEdit *input, QPushButton *send, QPushButton *emoji,
                  QPushButton *image, QPushButton *file);
     void reset();
+    using TextSender = std::function<bool(const QString &)>;
+    void setTextSender(TextSender sender) { m_send = std::move(sender); }
 
 signals:
     void textSubmitted(const QString &text);
@@ -31,6 +35,7 @@ private:
     void buildEmojiPanel();
     void applyTheme();
 
+    TextSender m_send;
     QTextEdit *m_input;
     QPushButton *m_emoji;
     QWidget *m_emoji_panel = nullptr;

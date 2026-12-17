@@ -24,6 +24,7 @@ public:
 
 class ChatPresenter : public QObject
 {
+    Q_OBJECT
 public:
     using ContactType = ChatView::ContactType;
     ChatPresenter(ChatView &view, MessageService &messages, LocalStore &store, qint64 uid);
@@ -33,14 +34,18 @@ public:
     qint64 peerId() const { return m_peer; }
     QString currentKey() const { return m_peer > 0 ? conversationKey(m_type, m_peer) : QString(); }
 
-    void open(ContactType type, qint64 id, const QString &title, qint64 focus_local_id = 0);
+    bool open(ContactType type, qint64 id, const QString &title, qint64 focus_local_id = 0);
     void restoreUnread();
     bool remove(ContactType type, qint64 id);
     void resume();
-    void send(const QString &body, int kind);
+    bool send(const QString &body, int kind);
     void clearUnread(const QString &key);
 
+signals:
+    void storageError(const QString &reason);
+
 private:
+    bool markRead(ContactType type, qint64 id);
     void receive(ContactType type, qint64 peer, const LocalMessage &message, bool profile_missing);
 
     ChatView &m_view;

@@ -60,6 +60,7 @@ private slots:
     void on_btnAvatar_clicked();
 
 private:
+    void showStorageError(const QString &reason);
     void setupWindow();
     void setupChatComponents();
     void setupAttachments(MessageRenderer *renderer);

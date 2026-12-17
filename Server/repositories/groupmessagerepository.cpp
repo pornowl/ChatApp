@@ -89,15 +89,20 @@ QList<Protocol::GroupChatPush> after(qint64 groupId, qint64 last)
     return readBatch(q, 0, groupId);
 }
 
-QList<Protocol::GroupChatPush> pending(qint64 userId, int limit, qint64 after)
+QList<Protocol::GroupChatPush> pending(qint64 userId, int limit, qint64 after, bool *ok)
 {
+    if (ok) *ok = false;
     auto q = Sql::run(
         "SELECT m.msg_id,m.from_id,m.body,m.created_at,m.kind,m.file_name,m.file_size,m.request_id,m.group_id "
         "FROM group_members g JOIN group_messages m ON m.group_id=g.group_id AND m.msg_id>g.last_msg_id "
         "WHERE g.user_id=? AND m.msg_id>? AND NOT EXISTS (SELECT 1 FROM group_delivery_acks a "
         "WHERE a.group_id=g.group_id AND a.user_id=g.user_id AND a.msg_id=m.msg_id) "
         "ORDER BY m.msg_id LIMIT ?", {userId, after, limit});
-    return readBatch(q, userId);
+    const auto messages = readBatch(q, userId);
+    if (!q.isActive() || q.lastError().isValid())
+        return {};
+    if (ok) *ok = true;
+    return messages;
 }
 
 bool acknowledge(qint64 groupId, qint64 userId, qint64 messageId)

@@ -58,7 +58,7 @@ if(BUILD_TESTING)
     target_link_libraries(ChatServicesTest PRIVATE ChatServices Qt6::Test)
     add_test(NAME ChatServicesTest COMMAND ChatServicesTest)
 
-    foreach(target IN ITEMS MessageIdempotencyTest GroupMessageIdempotencyTest ServerDeliveryTest)
+    foreach(target IN ITEMS MessageIdempotencyTest GroupMessageIdempotencyTest ServerDeliveryTest ServerDatabaseFailureTest)
         string(TOLOWER "${target}" source)
         add_executable(${target} tests/${source}.cpp tests/idempotencyfixture.h)
         target_link_libraries(${target} PRIVATE ChatServices Qt6::Test)

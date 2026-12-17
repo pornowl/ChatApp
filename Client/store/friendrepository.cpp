@@ -91,5 +91,5 @@ bool FriendRepository::updateFriendSettings(qint64 uid, const QString &remark, b
     q.addBindValue(muted ? 1 : 0);
     q.addBindValue(blocked ? 1 : 0);
     q.addBindValue(uid);
-    return q.exec();
+    return q.exec() && q.numRowsAffected() == 1;
 }

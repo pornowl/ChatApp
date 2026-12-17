@@ -68,25 +68,35 @@ MainWindow::MainWindow(const SelfInfo &info, ChatClient *sc, QWidget *parent)
 
     connect(m_sc, &ChatClient::connectionLost, &m_messages, &MessageService::pause);
     connect(m_sc, &ChatClient::sessionRestored, &m_messages, &MessageService::recover);
-    connect(&m_messages, &MessageService::storageError, this, [this](const QString &reason) {
-        QToolTip::showText(QCursor::pos(), reason, this, QRect(), 4000);
-    });
+    connect(&m_messages, &MessageService::storageError, this, &MainWindow::showStorageError);
+    connect(&m_groups, &GroupPresenter::storageError, this, &MainWindow::showStorageError);
+    connect(&m_contacts, &ContactPresenter::storageError, this, &MainWindow::showStorageError);
+    connect(m_conversations, &ConversationController::storageError, this, &MainWindow::showStorageError);
     connect(m_sc, &ChatClient::messageReceived, &m_messages, &MessageService::handleMessage);
     connect(&m_messages, &MessageService::sendRequested, m_sc, &ChatClient::sendMessage);
     connect(m_sc, &ChatClient::messageReceived, this, &MainWindow::onMessageReceived);
 
     if (!m_store.open(m_my_info.uid))
-        qDebug() << "本地消息库不可用，暂停消息发送和接收确认";
+        QTimer::singleShot(0, this, [this] {
+            QMessageBox::warning(this, tr("本地数据库不可用"),
+                                 tr("无法保存或发送消息。请检查磁盘空间和数据目录写入权限后重新登录。"));
+        });
     else
     {
-        LocalStore::saveAccountInfo(m_my_info.uid, m_my_info.account,
-                                m_my_info.nickname, m_my_info.avatar, m_my_info.signature);
+        if (!LocalStore::saveAccountInfo(m_my_info.uid, m_my_info.account,
+                                         m_my_info.nickname, m_my_info.avatar, m_my_info.signature))
+            showStorageError(tr("本地账号资料保存失败"));
         m_conversations->restore();
         m_messages.recover();
     }
 
     m_contacts.refresh();
     m_groups.refresh();
+}
+
+void MainWindow::showStorageError(const QString &reason)
+{
+    QToolTip::showText(QCursor::pos(), reason, this, QRect(), 4000);
 }
 
 void MainWindow::setupWindow()
@@ -152,8 +162,8 @@ void MainWindow::setupChatComponents()
     });
 
     auto *composer = m_page->composer();
-    connect(composer, &ChatComposer::textSubmitted, this, [this](const QString &text) {
-        m_conversations->send(text, 0);
+    composer->setTextSender([this](const QString &text) {
+        return m_conversations->send(text, 0);
     });
     connect(composer, &ChatComposer::typingChanged, this, [this](bool typing) {
         if (m_conversations->peerId() <= 0)
@@ -173,6 +183,8 @@ void MainWindow::setupAttachments(MessageRenderer *renderer)
     connect(m_sc, &ChatClient::connectionLost, files, &FileTransferService::cancelAll);
     connect(renderer, &MessageRenderer::imageRequested, files, &FileTransferService::downloadImage);
     auto *attachments = new AttachmentController(this, *m_page, *m_conversations, *files, m_store.messageRepo);
+    connect(attachments, &AttachmentController::storageError, this, &MainWindow::showStorageError);
+    connect(renderer, &MessageRenderer::storageError, this, &MainWindow::showStorageError);
     connect(attachments, &AttachmentController::warning, this,
             [this](const QString &title, const QString &reason) {
         QMessageBox::warning(this, title, reason);
@@ -221,7 +233,6 @@ void MainWindow::onMessageReceived(const Protocol::MessageData &msg)
     const auto result = Protocol::OperationResult::fromJson(msg.data);
     if (!result || result->ok)
         return;
-    m_messages.reject(msg.request_id, result->message);
     QToolTip::showText(QCursor::pos(), result->message, this, QRect(), 3000);
 }
 

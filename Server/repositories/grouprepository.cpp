@@ -115,8 +115,9 @@ bool buildGroupMemberList(qint64 group_id, Protocol::GroupMemberListResult &res)
     return true;
 }
 
-QList<qint64> groupMemberIds(qint64 group_id)
+QList<qint64> groupMemberIds(qint64 group_id, bool *ok)
 {
+    if (ok) *ok = false;
     QList<qint64> ids;
 
     QSqlQuery q;
@@ -131,6 +132,9 @@ QList<qint64> groupMemberIds(qint64 group_id)
     while (q.next())
         ids.append(q.value(0).toLongLong());
 
+    if (q.lastError().isValid())
+        return {};
+    if (ok) *ok = true;
     return ids;
 }
 
@@ -179,6 +183,9 @@ QHash<qint64, Protocol::GroupListResponse> buildGroupLists(const QList<qint64> &
             continue;
         }
 
+        // 只有查询成功的用户才有列表。空列表表示确实没有群聊。
+        for (auto id : part)
+            result.insert(id, {});
         while (q.next())
         {
             const qint64 user_id = q.value(0).toLongLong();
@@ -193,6 +200,9 @@ QHash<qint64, Protocol::GroupListResponse> buildGroupLists(const QList<qint64> &
 
             result[user_id].groups.append(info);
         }
+        if (q.lastError().isValid())
+            for (auto id : part)
+                result.remove(id);
     }
 
     return result;
@@ -236,8 +246,9 @@ bool createRequest(qint64 groupId, qint64 userId, const QString &message, qint64
                     {groupId, userId, message, now}).isActive();
 }
 
-QList<Protocol::GroupRequestPush> pendingRequests(qint64 user_id)
+QList<Protocol::GroupRequestPush> pendingRequests(qint64 user_id, bool *ok)
 {
+    if (ok) *ok = false;
     QList<Protocol::GroupRequestPush> requests;
     QSqlQuery q;
     q.prepare("SELECT r.group_id, g.name, r.from_id, u.account, u.nickname, r.message, r.created_at "
@@ -263,6 +274,9 @@ QList<Protocol::GroupRequestPush> pendingRequests(qint64 user_id)
         push.ts            = q.value(6).toLongLong();
         requests.append(push);
     }
+    if (!q.isActive() || q.lastError().isValid())
+        return {};
+    if (ok) *ok = true;
     return requests;
 }
 

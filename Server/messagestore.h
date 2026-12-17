@@ -37,10 +37,10 @@ public:
                        int kind = 0);
 
     // 取某个用户所有未投递消息（按 msg_id 升序）
-    static QList<StoredMessage> undelivered(qint64 to_id, int limit = -1, qint64 after = 0);
+    static QList<StoredMessage> undelivered(qint64 to_id, int limit = -1, qint64 after = 0, bool *ok = nullptr);
 
     static bool acknowledge(qint64 recipient, qint64 id, int state, int *effective = nullptr);
-    static QList<Protocol::MessageStatus> receipts(qint64 sender, int limit, qint64 after = 0);
+    static QList<Protocol::MessageStatus> receipts(qint64 sender, int limit, qint64 after = 0, bool *ok = nullptr);
     static bool confirmReceipt(qint64 sender, qint64 id, int state);
 
     // 标记已投递（登录补发 / 在线转发完成后调用）

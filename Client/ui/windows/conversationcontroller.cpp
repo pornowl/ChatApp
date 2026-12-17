@@ -30,13 +30,17 @@ ConversationController::ConversationController(ConversationList &list, ChatPage 
             [this](const QString &, int type, qint64 id) {
         remove(static_cast<ContactType>(type), id);
     });
+    connect(&m_chat, &ChatPresenter::storageError, this, &ConversationController::storageError);
     bindContacts();
     bindGroups();
 }
 
 void ConversationController::restore()
 {
-    const auto rows = m_store.conversationRepo.conversations();
+    bool ok = false;
+    const auto rows = m_store.conversationRepo.conversations(&ok);
+    if (!ok)
+        return emit storageError(tr("本地会话列表读取失败"));
     for (const auto &row : rows)
     {
         const auto type = static_cast<ContactType>(row.peer_type);
@@ -95,8 +99,8 @@ void ConversationController::open(ContactType type, qint64 id, const QString &fa
     if (id <= 0)
         return;
     const auto profile = resolve(type, id, fallback);
-    ensureConversation(type, id, profile);
-    m_chat.open(type, id, profile.name, localId);
+    if (!m_chat.open(type, id, profile.name, localId))
+        return;
     if (localId > 0)
         m_page.timeline()->scrollToBubble(localId);
 }
@@ -137,6 +141,7 @@ void ConversationController::setUnread(const QString &key, int count)
 void ConversationController::showConversation(ContactType type, qint64 id, const QString &title,
                                               const QList<LocalMessage> &history)
 {
+    ensureConversation(type, id, resolve(type, id, title));
     emit opening();
     const bool is_group = type == ContactType::Group;
     m_page.open(title, is_group, !is_group && m_contacts.online(id));
@@ -157,14 +162,14 @@ void ConversationController::showConversation(ContactType type, qint64 id, const
     m_list.select(ChatPresenter::conversationKey(type, id));
 }
 
-void ConversationController::send(const QString &body, int kind)
+bool ConversationController::send(const QString &body, int kind)
 {
     if (m_chat.peerId() <= 0)
-        return;
+        return false;
 
     // 发送新消息时以最新消息为准，取消尚未完成的搜索跳转定位
     m_page.timeline()->followLatest();
-    m_chat.send(body, kind);
+    return m_chat.send(body, kind);
 }
 
 void ConversationController::showOutgoing(const LocalMessage &m)
@@ -247,7 +252,8 @@ void ConversationController::updateContactName(ContactType type, qint64 id, cons
     const auto key = ChatPresenter::conversationKey(type, id);
     if (!m_list.contains(key))
         return;
-    m_store.conversationRepo.upsertConversation(int(type), id, name);
+    if (!m_store.conversationRepo.upsertConversation(int(type), id, name))
+        emit storageError(tr("会话名称已更新，本地缓存保存失败"));
     m_list.setName(key, name);
 
     if (key == m_chat.currentKey())

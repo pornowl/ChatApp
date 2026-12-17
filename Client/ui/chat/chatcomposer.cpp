@@ -62,6 +62,8 @@ void ChatComposer::submit()
     const auto text = m_input->toPlainText().trimmed();
     if (text.isEmpty())
         return;
+    if (m_send && !m_send(text))
+        return;
     emit textSubmitted(text);
     m_input->clear();
 }

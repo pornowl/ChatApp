@@ -1,5 +1,6 @@
 // 好友列表、申请与设置。
 #include "friendservice.h"
+#include "messagewriteerror.h"
 #include "repositories/friendrepository.h"
 #include "repositories/userrepository.h"
 #include "logger.h"
@@ -10,7 +11,11 @@
 void FriendService::deliverPendingFriendRequests(QTcpSocket *sc, qint64 user_id)
 {
     int count = 0;
-    for (const auto &push : FriendRepository::pendingRequests(user_id))
+    bool ok = false;
+    const auto requests = FriendRepository::pendingRequests(user_id, &ok);
+    if (!ok)
+        return reportOperationError(m_gateway, sc, {}, QStringLiteral("好友申请读取失败，请稍后刷新"));
+    for (const auto &push : requests)
     {
         Protocol::MessageData out;
         out.type = Protocol::MessageType::Friend_request_push;
@@ -40,7 +45,7 @@ void FriendService::sendFriendList(QTcpSocket *sc)
 
     auto friends = FriendRepository::list(user_id);
     if (!friends)
-        return;
+        return reportOperationError(m_gateway, sc, {}, QStringLiteral("好友列表加载失败，请稍后刷新"));
     Protocol::FriendListResponse friend_list;
     friend_list.friends = std::move(*friends);
     for (auto &info : friend_list.friends)
@@ -165,7 +170,10 @@ void FriendService::handleFriendRequestListMsg(QTcpSocket *sc, const Protocol::M
         return;
 
     Protocol::FriendRequestList list;
-    list.requests = FriendRepository::pendingRequests(me);
+    bool ok = false;
+    list.requests = FriendRepository::pendingRequests(me, &ok);
+    if (!ok)
+        return reportOperationError(m_gateway, sc, msg.request_id, QStringLiteral("好友申请读取失败，请稍后刷新"));
 
     Protocol::MessageData out;
     out.type = Protocol::MessageType::Friend_request_list_result;
@@ -183,7 +191,12 @@ void FriendService::handleFriendRequestReplyMsg(QTcpSocket *sc, const Protocol::
 
     // 只处理仍处于待处理状态的申请
     if (!FriendRepository::reply(reply->from_id, me.m_user_id, reply->accept))
+    {
+        reportOperationError(m_gateway, sc, msg.request_id, QStringLiteral("好友申请未处理，请刷新后重试"));
+        if (m_gateway.connected(sc))
+            handleFriendRequestListMsg(sc, msg);
         return;
+    }
 
     if (reply->accept)
     {

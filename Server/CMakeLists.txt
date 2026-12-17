@@ -27,6 +27,7 @@ target_include_directories(ServerStorage PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CM
 target_link_libraries(ServerStorage PUBLIC Qt6::Core Qt6::Network Qt6::Sql)
 
 add_library(ChatServices STATIC
+    chatserver.h chatserver.cpp
     sessiongateway.h messagestream.h requestdispatcher.h
     services/serverservices.h services/messagewriteerror.h
     services/authservice.h services/authservice.cpp
@@ -41,7 +42,7 @@ add_library(ChatServices STATIC
 )
 target_link_libraries(ChatServices PUBLIC ServerStorage)
 
-qt_add_executable(ChatServer main.cpp chatserver.h chatserver.cpp)
+qt_add_executable(ChatServer main.cpp)
 target_link_libraries(ChatServer PRIVATE ChatServices)
 
 if(BUILD_TESTING)
@@ -66,22 +67,18 @@ if(BUILD_TESTING)
         add_test(NAME ${target} COMMAND ${target})
     endforeach()
 
-    find_package(Qt6 REQUIRED COMPONENTS Gui)
-    set(CLIENT_TRANSFER_SOURCES
-        ../Client/services/filetransferservice.h ../Client/services/filetransferservice.cpp
-        ../Client/services/filetransferworker.h ../Client/services/filetransferworker.cpp)
-    add_executable(FileResumeTest tests/fileresumetest.cpp ${CLIENT_TRANSFER_SOURCES})
-    target_include_directories(FileResumeTest PRIVATE ../Client/services)
-    target_link_libraries(FileResumeTest PRIVATE ChatServices Qt6::Test Qt6::Gui)
-    add_test(NAME FileResumeTest COMMAND FileResumeTest)
-
-    add_executable(FileChannelTest tests/filechanneltest.cpp chatserver.h chatserver.cpp ${CLIENT_TRANSFER_SOURCES}
-        ../Client/net/chatclient.h ../Client/net/chatclient.cpp
-        ../Client/net/filechannel.h ../Client/net/filechannel.cpp)
-    target_include_directories(FileChannelTest PRIVATE ../Client/net ../Client/services)
-    target_link_libraries(FileChannelTest PRIVATE ChatServices Qt6::Test Qt6::Gui)
+    # 单独配置 Server 时也可以构建联调测试。
+    if(NOT TARGET ClientTransport)
+        include(../Client/ClientTransport.cmake)
+    endif()
+    foreach(target IN ITEMS FileResumeTest FileChannelTest)
+        string(TOLOWER "${target}" source)
+        add_executable(${target} tests/${source}.cpp)
+        target_include_directories(${target} PRIVATE ../Client/net ../Client/services)
+        target_link_libraries(${target} PRIVATE ChatServices ClientTransport Qt6::Test)
+        add_test(NAME ${target} COMMAND ${target})
+    endforeach()
     set_target_properties(FileChannelTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests")
-    add_test(NAME FileChannelTest COMMAND FileChannelTest)
 
     add_executable(ServerRepositoryTest tests/serverrepositorytest.cpp)
     target_link_libraries(ServerRepositoryTest PRIVATE ServerStorage Qt6::Test)

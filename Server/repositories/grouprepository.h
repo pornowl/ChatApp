@@ -22,6 +22,8 @@ void bumpGroupProfileVersion(qint64 group_id);
 QHash<qint64, Protocol::GroupListResponse> buildGroupLists(const QList<qint64> &user_ids);
 QList<qint64> groupsForUser(qint64 userId);
 std::optional<Summary> summary(qint64 groupId);
+// 查询失败返回 nullopt，群号不存在时 found 为 false。
+std::optional<Protocol::GroupSearchResult> search(qint64 groupId, qint64 userId, qint64 *owner = nullptr);
 bool create(qint64 groupId, const QString &name, const QString &avatar, qint64 owner, qint64 now);
 bool hasPendingRequest(qint64 groupId, qint64 userId);
 bool createRequest(qint64 groupId, qint64 userId, const QString &message, qint64 now);
@@ -33,5 +35,5 @@ bool setNickname(qint64 groupId, qint64 userId, const QString &nickname, qint64 
 bool rename(qint64 groupId, const QString &name, const QString &avatar);
 bool removeMember(qint64 groupId, qint64 userId);
 bool transferOwner(qint64 groupId, qint64 owner, qint64 successor);
-bool dissolve(qint64 groupId);
+bool dissolve(qint64 groupId, QList<qint64> *pendingApplicants = nullptr);
 }

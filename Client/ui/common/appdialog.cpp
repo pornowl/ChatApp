@@ -60,7 +60,7 @@ AppDialog::AppDialog(QWidget *parent, const QString &name, const QString &title,
     auto *layout = new QVBoxLayout(m_surface);
     layout->setContentsMargins(1, 1, 1, 1);
     layout->setSpacing(0);
-    m_titleBar = new WindowTitleBar(title, m_surface);
+    m_titleBar = new WindowTitleBar(title, WindowTitleBar::Kind::Dialog, m_surface);
     m_titleBar->setMaximizeVisible(false);
     m_titleBar->setStyleSheet(QStringLiteral(
         "QWidget#windowTitleBar { background:transparent; border:none; }"
@@ -69,7 +69,6 @@ AppDialog::AppDialog(QWidget *parent, const QString &name, const QString &title,
     m_body = new QVBoxLayout;
     layout->addLayout(m_body, 1);
 
-    connect(m_titleBar, &WindowTitleBar::minimizeRequested, this, &QWidget::showMinimized);
     connect(m_titleBar, &WindowTitleBar::closeRequested, this, &QDialog::reject);
     connect(m_titleBar, &WindowTitleBar::themeToggleRequested, &AppTheme::instance(), &AppTheme::toggle);
 }

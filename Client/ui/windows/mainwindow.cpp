@@ -426,7 +426,7 @@ void MainWindow::setupQuickAddMenu()
     layout->setSpacing(2);
 
     auto *create = new QPushButton(QStringLiteral("创建群聊"), menu);
-    auto *add = new QPushButton(QStringLiteral("添加好友"), menu);
+    auto *add = new QPushButton(QStringLiteral("添加好友|群聊"), menu);
     create->setFixedHeight(34);
     add->setFixedHeight(34);
     layout->addWidget(create);

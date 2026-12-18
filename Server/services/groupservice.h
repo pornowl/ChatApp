@@ -13,6 +13,8 @@ public:
     static void sendPendingBatch(SessionGateway &gateway, QTcpSocket *socket, qint64 userId);
     void deliverOfflineGroupMessages(QTcpSocket *sc, qint64 user_id);
     void handleGroupCreateMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
+    void handleGroupSearchMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
+    void handleGroupJoinMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleGroupRequestListMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleGroupRequestReplyMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void handleGroupNicknameSetMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
@@ -31,8 +33,6 @@ private:
     void sendGroupListResult(QTcpSocket *sc, const Protocol::GroupListResponse &list);
     void pushGroupRename(qint64 group_id, const QString &name, const QString &avatar);
     void sendGroupList(QTcpSocket *sc);
-    void handleGroupSearchMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
-    void handleGroupJoinMsg(QTcpSocket *sc, const Protocol::MessageData &msg);
     void sendGroupRequestList(QTcpSocket *sc, qint64 user_id,
                               const QString &request_id = QString());
 

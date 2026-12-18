@@ -225,6 +225,34 @@ std::optional<Summary> summary(qint64 groupId)
     return Summary{q.value(0).toString(), q.value(1).toLongLong(), q.value(2).toString()};
 }
 
+std::optional<Protocol::GroupSearchResult> search(qint64 groupId, qint64 userId, qint64 *owner)
+{
+    auto q = Sql::run(R"(
+        SELECT g.name, g.avatar, g.owner_id,
+               (SELECT count(*) FROM group_members WHERE group_id=g.group_id),
+               EXISTS(SELECT 1 FROM group_members WHERE group_id=g.group_id AND user_id=?),
+               EXISTS(SELECT 1 FROM group_requests WHERE group_id=g.group_id AND from_id=? AND status=0)
+        FROM groups g WHERE g.group_id=?
+    )", {userId, userId, groupId});
+    Protocol::GroupSearchResult result;
+    if (!q.isActive())
+        return std::nullopt;
+    if (q.next())
+    {
+        result.found = true;
+        result.group_id = groupId;
+        result.name = q.value(0).toString();
+        result.avatar = q.value(1).toString();
+        if (owner) *owner = q.value(2).toLongLong();
+        result.member_count = q.value(3).toInt();
+        result.joined = q.value(4).toBool();
+        result.requested = q.value(5).toBool();
+    }
+    if (q.lastError().isValid())
+        return std::nullopt;
+    return result;
+}
+
 bool create(qint64 groupId, const QString &name, const QString &avatar, qint64 owner, qint64 now)
 {
     return Sql::transaction([&] {
@@ -340,9 +368,18 @@ bool transferOwner(qint64 groupId, qint64 owner, qint64 successor)
                     {successor, groupId, owner}).numRowsAffected() > 0;
 }
 
-bool dissolve(qint64 groupId)
+bool dissolve(qint64 groupId, QList<qint64> *pendingApplicants)
 {
-    return Sql::transaction([&] {
+    QList<qint64> applicants;
+    const bool committed = Sql::transaction([&] {
+        if (pendingApplicants) {
+            auto q = Sql::run("SELECT DISTINCT from_id FROM group_requests WHERE group_id=? AND status=0",
+                              {groupId});
+            while (q.next())
+                applicants.append(q.value(0).toLongLong());
+            if (!q.isActive() || q.lastError().isValid())
+                return false;
+        }
         const char *sqls[] = {
             "DELETE FROM group_member_nicknames WHERE group_id = ?;",
             "DELETE FROM group_messages WHERE group_id = ?;",
@@ -356,6 +393,9 @@ bool dissolve(qint64 groupId)
         }
         return true;
     });
+    if (committed && pendingApplicants)
+        *pendingApplicants = applicants;
+    return committed;
 }
 
 } // namespace GroupRepository

@@ -28,7 +28,7 @@ void FramelessWindow::setupFrame(const QString &title, bool showThemeButton)
     Q_ASSERT(!m_bar);
     setWindowTitle(title);
     setWindowIcon(QIcon(QStringLiteral(":/app.ico")));
-    m_bar = new WindowTitleBar(title, this);
+    m_bar = new WindowTitleBar(title, WindowTitleBar::Kind::Window, this);
     m_bar->setThemeVisible(showThemeButton);
     if (layout())
         layout()->setContentsMargins(1, 1 + m_bar->height(), 1, 1);

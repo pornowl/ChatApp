@@ -6,7 +6,7 @@
 #include <QMouseEvent>
 #include <QToolButton>
 
-WindowTitleBar::WindowTitleBar(const QString &title, QWidget *parent)
+WindowTitleBar::WindowTitleBar(const QString &title, Kind kind, QWidget *parent)
     : QWidget(parent)
 {
     setObjectName(QStringLiteral("windowTitleBar"));
@@ -33,11 +33,16 @@ WindowTitleBar::WindowTitleBar(const QString &title, QWidget *parent)
     m_theme->hide();   // 默认隐藏；只有主窗口提供全局主题切换
     connect(m_theme, &QToolButton::clicked, this, &WindowTitleBar::themeToggleRequested);
 
-    auto *min = new QToolButton(this);
-    min->setObjectName(QStringLiteral("btnTitleMin"));
-    min->setText(QStringLiteral("—"));
-    min->setToolTip(QStringLiteral("最小化"));
-    connect(min, &QToolButton::clicked, this, &WindowTitleBar::minimizeRequested);
+    layout->addWidget(m_theme);
+    if (kind == Kind::Window)
+    {
+        auto *min = new QToolButton(this);
+        min->setObjectName(QStringLiteral("btnTitleMin"));
+        min->setText(QStringLiteral("—"));
+        min->setToolTip(QStringLiteral("最小化"));
+        connect(min, &QToolButton::clicked, this, &WindowTitleBar::minimizeRequested);
+        layout->addWidget(min);
+    }
 
     m_max = new QToolButton(this);
     m_max->setObjectName(QStringLiteral("btnTitleMax"));
@@ -51,8 +56,6 @@ WindowTitleBar::WindowTitleBar(const QString &title, QWidget *parent)
     close->setToolTip(QStringLiteral("关闭"));
     connect(close, &QToolButton::clicked, this, &WindowTitleBar::closeRequested);
 
-    layout->addWidget(m_theme);
-    layout->addWidget(min);
     layout->addWidget(m_max);
     layout->addWidget(close);
 }

@@ -186,7 +186,7 @@
               </size>
              </property>
              <property name="toolTip">
-              <string>添加好友或创建群聊</string>
+              <string>添加好友、查找群聊或创建群聊</string>
              </property>
              <property name="text">
               <string>+</string>

@@ -67,6 +67,7 @@ inline constexpr const char* PROFILE   = "profile";    // 用户资料对象
 
 // 群聊相关
 inline constexpr const char* GROUP_ID     = "group_id";
+inline constexpr const char* GROUP_DISSOLVED = "group_dissolved";
 inline constexpr const char* GROUP_NAME   = "group_name";
 inline constexpr const char* MEMBER_COUNT = "member_count";
 inline constexpr const char* JOINED       = "joined";      // 我是否已在群里
@@ -976,7 +977,7 @@ struct GroupSearchRequest
     QJsonObject toJson() const
     {
         QJsonObject obj;
-        obj[Field::GROUP_ID] = static_cast<double>(group_id);
+        obj[Field::GROUP_ID] = group_id;
         return obj;
     }
 
@@ -984,7 +985,7 @@ struct GroupSearchRequest
     {
         if (!obj.contains(Field::GROUP_ID) || !obj[Field::GROUP_ID].isDouble())
             return std::nullopt;
-        return GroupSearchRequest{static_cast<qint64>(obj[Field::GROUP_ID].toDouble())};
+        return GroupSearchRequest{obj[Field::GROUP_ID].toInteger()};
     }
 };
 
@@ -993,6 +994,7 @@ struct GroupSearchResult
     bool    found = false;
     qint64  group_id = 0;
     QString name;
+    QString avatar;
     int     member_count = 0;
     bool    joined = false;      // 我已经在群里
     bool    requested = false;   // 已经申请、等群主处理
@@ -1001,8 +1003,9 @@ struct GroupSearchResult
     {
         QJsonObject obj;
         obj[Field::FOUND] = found;
-        obj[Field::GROUP_ID] = static_cast<double>(group_id);
+        obj[Field::GROUP_ID] = group_id;
         obj[Field::GROUP_NAME] = name;
+        obj[Field::AVATAR] = avatar;
         obj[Field::MEMBER_COUNT] = member_count;
         obj[Field::JOINED] = joined;
         obj[Field::REQUESTED] = requested;
@@ -1016,8 +1019,9 @@ struct GroupSearchResult
 
         GroupSearchResult r;
         r.found = obj[Field::FOUND].toBool();
-        r.group_id = static_cast<qint64>(obj[Field::GROUP_ID].toDouble());
+        r.group_id = obj[Field::GROUP_ID].toInteger();
         r.name = obj[Field::GROUP_NAME].toString();
+        r.avatar = obj[Field::AVATAR].toString();
         r.member_count = obj[Field::MEMBER_COUNT].toInt();
         r.joined = obj[Field::JOINED].toBool();
         r.requested = obj[Field::REQUESTED].toBool();
@@ -1033,7 +1037,7 @@ struct GroupJoinRequest
     QJsonObject toJson() const
     {
         QJsonObject obj;
-        obj[Field::GROUP_ID] = static_cast<double>(group_id);
+        obj[Field::GROUP_ID] = group_id;
         obj[Field::MESSAGE] = message;
         return obj;
     }
@@ -1042,7 +1046,7 @@ struct GroupJoinRequest
     {
         if (!obj.contains(Field::GROUP_ID) || !obj[Field::GROUP_ID].isDouble())
             return std::nullopt;
-        return GroupJoinRequest{static_cast<qint64>(obj[Field::GROUP_ID].toDouble()),
+        return GroupJoinRequest{obj[Field::GROUP_ID].toInteger(),
                                 obj[Field::MESSAGE].toString()};
     }
 };

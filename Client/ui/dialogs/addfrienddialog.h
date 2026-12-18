@@ -8,6 +8,7 @@ class ChatClient;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QRadioButton;
 class QStackedWidget;
 class QWidget;
 class BaseProfile;
@@ -21,14 +22,16 @@ public:
 
 private:
     void applyContentTheme() override;
-    void searchAccount();
+    void resetSearch();
+    void search();
     void sendRequest();
     void showFailure(const QString &text);
-    void showCandidate(const Protocol::FriendCandidate &candidate);
+    void showResult(qint64 id, bool joined, bool requested, bool full = false);
     void onClientMessage(const Protocol::MessageData &msg);
     void setStatus(const QString &text, bool error = false);
 
     ChatClient *m_client = nullptr;
+    QRadioButton *m_group = nullptr;
     QLineEdit *m_search = nullptr;
     QStackedWidget *m_stack = nullptr;
     QWidget *m_fail_page = nullptr;
@@ -39,7 +42,7 @@ private:
     QPushButton *m_send = nullptr;
     QLabel *m_status = nullptr;
 
-    Protocol::FriendCandidate m_target;
+    qint64 m_target_id = 0;
     QString m_search_request_id;
     QString m_request_id;
 };

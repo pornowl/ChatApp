@@ -1,29 +1,72 @@
-# 构建目录（CMakePresets.json 的 binaryDir 指到这里）
+# CMake、Ninja 和 Qt 自动生成文件
 build/
+build-*/
+cmake-build-*/
+out/build/
+CMakeUserPresets.json
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/Temporary/
+compile_commands.json
+.ninja_deps
+.ninja_log
+build.ninja
+*_autogen/
+moc_*.cpp
+qrc_*.cpp
+ui_*.h
 
+# 编译和调试产物
+*.o
+*.obj
+*.a
+*.lib
+*.exe
+*.dll
+*.pdb
+*.dmp
+
+# IDE 本地设置，保留团队共享的 VS Code 配置
 .qtcreator/
-
-# VSCode 个人状态；settings.json 和 extensions.json 已提交，其余忽略
+*.pro.user*
+CMakeLists.txt.user*
+.vs/
 .vscode/*
 !.vscode/settings.json
 !.vscode/extensions.json
 
-# Qt Creator 个人配置（含套件/设备信息，换机器就失效）
-*.pro.user
-*.pro.user.*
-CMakeLists.txt.user
-CMakeLists.txt.user.*
-
-# CMake 个人本地预设（每人自己维护，不入库）
-CMakeUserPresets.json
-
-# 编译数据库（由 configure 生成）
-compile_commands.json
-
-# TLS 证书/私钥（用 tools/gen_dev_cert.py 生成，不入库）
+# 本地证书与私钥
 certs/
 *.key
+*.pem
+*.crt
+*.pfx
+*.p12
 
-# Python 工具缓存
+# 客户端和服务端运行数据，兼顾 MYCHAT_DATA_DIR 指向仓库的情况
+config.ini
+!/Client/config.ini
+accounts/
+account.json
+Download/
+.mychat-parts/
+/files/
+/Server/files/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.db.bak*
+*.sqlite
+*.sqlite3
+*.log
+/sandbox-*/
+
+# Python 工具和系统缓存
+.venv/
 __pycache__/
-*.pyc
+*.py[cod]
+Thumbs.db
+.DS_Store

@@ -148,7 +148,7 @@ if(BUILD_TESTING)
     if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         set(scenario_tests ChatScenarioTest MessageReliabilityTest FileReliabilityTest
                            SocialConsistencyTest DesktopStabilityTest ConcurrentChatTest
-                           DesktopRecoveryTest)
+                           DesktopRecoveryTest QuickSearchTest PendingGroupRequestTest)
         set(CHAT_SCENARIO_TESTS ${scenario_tests} PARENT_SCOPE)
         foreach(target IN LISTS scenario_tests)
             add_ui_test(${target})

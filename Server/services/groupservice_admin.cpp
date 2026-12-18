@@ -81,109 +81,53 @@ void GroupService::handleGroupCreateMsg(QTcpSocket *sc, const Protocol::MessageD
 
 void GroupService::handleGroupSearchMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
 {
-    auto req = Protocol::GroupSearchRequest::fromJson(msg.data);
-    const qint64 me = m_gateway.session(sc).m_user_id;
-    Protocol::GroupSearchResult res;
+    const auto req = Protocol::GroupSearchRequest::fromJson(msg.data);
+    const auto me = m_gateway.session(sc).m_user_id;
+    if (!req || req->group_id <= 0 || me <= 0)
+        return reportOperationError(m_gateway, sc, msg.request_id, QStringLiteral("无效的群号或登录状态"));
 
-    if (req && me > 0)
-    {
-        if (auto group = GroupRepository::summary(req->group_id))
-        {
-            res.found = true;
-            res.group_id = req->group_id;
-            res.name = group->name;
-            res.member_count = GroupRepository::groupMemberCount(req->group_id);
-            res.joined = GroupRepository::isGroupMember(req->group_id, me);
-
-            res.requested = GroupRepository::hasPendingRequest(req->group_id, me);
-        }
-    }
-
-    Protocol::MessageData out;
-    out.type = Protocol::MessageType::Group_search_result;
-    out.request_id = msg.request_id;
-    out.data = res.toJson();
-    m_gateway.sendMessage(sc, out);
+    const auto result = GroupRepository::search(req->group_id, me);
+    if (!result)
+        return reportOperationError(m_gateway, sc, msg.request_id, QStringLiteral("群聊查找失败，请稍后重试"));
+    m_gateway.sendMessage(sc, {Protocol::MessageType::Group_search_result, msg.request_id, result->toJson()});
 }
 
 void GroupService::handleGroupJoinMsg(QTcpSocket *sc, const Protocol::MessageData &msg)
 {
-    auto req = Protocol::GroupJoinRequest::fromJson(msg.data);
-    const ClientInfo &me = m_gateway.session(sc);
-    Protocol::OperationResult res;
+    const auto req = Protocol::GroupJoinRequest::fromJson(msg.data);
+    const auto &me = m_gateway.session(sc);
+    auto fail = [&](const QString &reason) {
+        reportOperationError(m_gateway, sc, msg.request_id, reason);
+    };
+    if (!req || req->group_id <= 0 || me.m_user_id <= 0 || req->message.size() > 120)
+        return fail(QStringLiteral("入群申请格式无效"));
 
-    if (!req || me.m_user_id <= 0)
+    // 搜索后群状态可能已改变，提交时重新核对成员和待审批记录。
+    qint64 owner = 0;
+    const auto group = GroupRepository::search(req->group_id, me.m_user_id, &owner);
+    if (!group)
+        return fail(QStringLiteral("群聊查询失败，请稍后重试"));
+    if (!group->found)
+        return fail(QStringLiteral("群号不存在"));
+    if (group->joined)
+        return fail(QStringLiteral("你已经在群里了"));
+    if (group->requested)
+        return fail(QStringLiteral("已提交过申请，等待群主处理"));
+    if (group->member_count >= GroupRules::kMemberLimit)
+        return fail(QStringLiteral("群成员已达 %1 人上限").arg(GroupRules::kMemberLimit));
+
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    if (!GroupRepository::createRequest(req->group_id, me.m_user_id, req->message, now))
+        return fail(QStringLiteral("服务端保存申请失败"));
+
+    if (auto *ownerSocket = m_gateway.findSocketByUserId(owner))
     {
-        res.ok = false;
-        res.message = QStringLiteral("请求格式非法");
+        const Protocol::GroupRequestPush push{req->group_id, group->name, me.m_user_id,
+                                              me.m_account, me.m_nickname, req->message, now};
+        m_gateway.sendMessage(ownerSocket, {Protocol::MessageType::Group_request_push, {}, push.toJson()});
     }
-    else
-    {
-        const auto group = GroupRepository::summary(req->group_id);
-        if (!group)
-        {
-            res.ok = false;
-            res.message = QStringLiteral("群号不存在");
-        }
-        else if (GroupRepository::isGroupMember(req->group_id, me.m_user_id))
-        {
-            res.ok = false;
-            res.message = QStringLiteral("你已经在群里了");
-        }
-        else if (GroupRepository::groupMemberCount(req->group_id) >= GroupRules::kMemberLimit)
-        {
-            res.ok = false;
-            res.message = QStringLiteral("群成员已达 %1 人上限").arg(GroupRules::kMemberLimit);
-        }
-        else
-        {
-            const QString group_name = group->name;
-            if (GroupRepository::hasPendingRequest(req->group_id, me.m_user_id))
-            {
-                res.ok = false;
-                res.message = QStringLiteral("已提交过申请，等待群主处理");
-            }
-            else
-            {
-                const qint64 now = QDateTime::currentMSecsSinceEpoch();
-                if (!GroupRepository::createRequest(req->group_id, me.m_user_id, req->message, now))
-                {
-                    res.ok = false;
-                    res.message = QStringLiteral("服务端保存申请失败");
-                }
-                else
-                {
-                    res.ok = true;
-                    res.message = QStringLiteral("申请已提交，等待群主同意");
-
-                    // 只推给群主
-                    const qint64 owner = group->ownerId;
-                    if (QTcpSocket *owner_sc = m_gateway.findSocketByUserId(owner))
-                    {
-                        Protocol::GroupRequestPush push;
-                        push.group_id      = req->group_id;
-                        push.group_name    = group_name;
-                        push.from_id       = me.m_user_id;
-                        push.from_account  = me.m_account;
-                        push.from_nickname = me.m_nickname;
-                        push.message       = req->message;
-                        push.ts            = now;
-
-                        Protocol::MessageData out;
-                        out.type = Protocol::MessageType::Group_request_push;
-                        out.data = push.toJson();
-                        m_gateway.sendMessage(owner_sc, out);
-                    }
-                }
-            }
-        }
-    }
-
-    Protocol::MessageData out;
-    out.type = Protocol::MessageType::Operation_result;
-    out.request_id = msg.request_id;
-    out.data = res.toJson();
-    m_gateway.sendMessage(sc, out);
+    const Protocol::OperationResult result{true, QStringLiteral("申请已提交，等待群主同意")};
+    m_gateway.sendMessage(sc, {Protocol::MessageType::Operation_result, msg.request_id, result.toJson()});
 }
 
 void GroupService::sendGroupRequestList(QTcpSocket *sc, qint64 user_id,
@@ -277,6 +221,7 @@ void GroupService::handleGroupRequestReplyMsg(QTcpSocket *sc, const Protocol::Me
         Protocol::MessageData out;
         out.type = Protocol::MessageType::Operation_result;
         out.data = res.toJson();
+        out.data[Field::GROUP_ID] = reply->group_id;
         m_gateway.sendMessage(applicant, out);
     }
 
@@ -762,14 +707,30 @@ void GroupService::handleGroupDissolveMsg(QTcpSocket *sc, const Protocol::Messag
     {
         SqlScope sql_scope(QStringLiteral("group.dissolve"));
 
-        const QList<qint64> member_ids = GroupRepository::groupMemberIds(req->group_id);
-        if (!GroupRepository::dissolve(req->group_id))
+        bool membersReady = false;
+        const auto member_ids = GroupRepository::groupMemberIds(req->group_id, &membersReady);
+        QList<qint64> applicants;
+        if (!membersReady || !GroupRepository::dissolve(req->group_id, &applicants))
         {
             res.err = QStringLiteral("解散群聊失败，请稍后重试");
         }
         else
         {
             res.ok = true;
+
+            // 仅在解散事务提交后通知待审批用户，避免向非成员广播群列表。
+            if (!applicants.isEmpty())
+            {
+                const Protocol::OperationResult result{
+                    false, QStringLiteral("群聊 %1 已解散，入群申请已失效").arg(req->group_id)};
+                auto data = result.toJson();
+                data[Field::GROUP_ID] = req->group_id;
+                data[Field::GROUP_DISSOLVED] = true;
+                const auto notice = Protocol::pack({Protocol::MessageType::Operation_result, {}, data});
+                for (const auto id : applicants)
+                    if (auto *applicant = m_gateway.findSocketByUserId(id))
+                        m_gateway.sendFrame(applicant, notice);
+            }
 
             // 给所有原成员推最新群列表，再广播解散结果；成功后不再单独回执。
             const QHash<qint64, Protocol::GroupListResponse> lists = GroupRepository::buildGroupLists(member_ids);

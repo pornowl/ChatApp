@@ -140,7 +140,7 @@ private slots:
     void addFriend()
     {
         for (int i = 0; i < rounds / 2; ++i) {
-            auto *button = action("添加好友");
+            auto *button = action("添加好友|群聊");
             QVERIFY(button);
             button->click();
             QPointer<AddFriendDialog> dialog = window->findChild<AddFriendDialog *>();

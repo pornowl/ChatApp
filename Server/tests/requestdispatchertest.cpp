@@ -38,6 +38,8 @@ struct Receiver
     RECORD(handleProfileUpdateMsg, Profile_update)
     RECORD(handleTypingMsg, Typing)
     RECORD(handleGroupCreateMsg, Group_create)
+    RECORD(handleGroupSearchMsg, Group_search)
+    RECORD(handleGroupJoinMsg, Group_join)
     RECORD(handleGroupRequestListMsg, Group_request_list)
     RECORD(handleGroupRequestReplyMsg, Group_request_reply)
     RECORD(handleGroupListMsg, Group_list)
@@ -78,13 +80,13 @@ private slots:
             QCOMPARE(receiver.socket, &socket);
             QCOMPARE(receiver.message, &msg);
         }
-        QCOMPARE(dispatched, 31);
+        QCOMPARE(dispatched, 33);
     }
 
     void ignoresUnsupportedTypes()
     {
         Receiver receiver;
-        for (Type type : {Type::Group_search, Type::Group_join, Type::Unknown,
+        for (Type type : {Type::Group_search_result, Type::Unknown,
                           static_cast<Type>(999)}) {
             QVERIFY(!Dispatcher::dispatch(receiver, nullptr, Message{type, {}, {}}));
             QCOMPARE(receiver.called, Type::Unknown);

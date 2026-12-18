@@ -13,7 +13,8 @@ class WindowTitleBar : public QWidget
     Q_OBJECT
 
 public:
-    explicit WindowTitleBar(const QString &title, QWidget *parent = nullptr);
+    enum class Kind { Window, Dialog };
+    WindowTitleBar(const QString &title, Kind kind, QWidget *parent = nullptr);
 
     void setTitle(const QString &title);
     void setMaximized(bool maximized);

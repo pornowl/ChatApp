@@ -1,268 +1,148 @@
 # MyChat
 
-基于 Qt 6/C++17 的桌面即时通讯项目，包含 Qt Widgets 客户端和无界面服务端。
+基于*C++17 和 Qt 6** 开发的桌面即时通讯聊天程序。
+
+[快速运行](#快速运行) · [架构与源码](#架构与源码) · [消息与文件传输](docs/reliability.md) · [测试记录](TESTING.md)
+
+![浅色主题下的骑行群聊，包含会话列表、未读角标和 PDF 附件](docs/screenshots/group-chat.png)
+
+<details>
+<summary>查看深色主题私聊和按群 ID 申请入群的界面</summary>
+
+![深色主题下的双人聊天](docs/screenshots/direct-chat.png)
+
+![选择群聊、输入群 ID、填写留言并发送入群申请](docs/screenshots/join-group.png)
+
+</details>
+
+以上截图来自本机联调环境，账号、聊天内容和附件均为演示数据。
 
 ## 功能
 
-- 注册、登录、会话 token 重连
-- 注册与修改个人资料共用账号/昵称约束：非空、最多 32 个字符，账号唯一
-- 好友搜索/申请、单聊、离线消息
-- 群聊、群成员、群昵称、好友邀请进群/群主审批；群主可转移群主或解散群聊，群成员上限 200 人
-- 群成员资料本地缓存（昵称/头像/群昵称，带版本快照）
-- 好友/群详情为右侧 368px 无边框浮层，可容纳 4 个成员头像，支持滚动、点击外部关闭
-- 搜索栏实时检索本地聊天记录，输入框下方以无边框 ChatItem 浮层展示结果，高度自适应、滚动条自动隐藏；点击结果跳转到对应消息气泡并短暂高亮
-- 搜索栏右侧“+”菜单统一提供添加好友/创建群聊
-- 添加好友使用无边框窗口，账号精确搜索、资料展示和申请消息
-- 聊天页背景与输入框一致，消息区圆角卡片、滚动条自动隐藏
-- 创建群聊成功后直接进入群聊，不再弹成功提示
-- 通信录为折叠式面板：申请列表（好友申请/入群申请可内联展开并同意/拒绝）、群聊（数量）、我的好友（数量）；好友复用紧凑 BaseProfile，长昵称按宽度显示并在悬停时滚动，其他长文本按宽度显示可放下的前缀、不显示省略号；申请按时间降序，好友/群聊按显示名 ASCII 顺序
-- 会话列表按最后一条消息时间降序，收到新消息的会话自动移到最前
-- 图片消息发送后本地立即渲染，会话预览显示“[图片]”
-- ChatItem 细线分隔、自定义应用图标、导航栏图标化
-- 导航页使用 QButtonGroup 互斥，选中项绿色填充图标；切换到通信录时右侧显示空会话占位页，返回消息页恢复当前会话
-- 邀请好友进群弹窗支持点击整行选中好友，勾选后点击“邀请”发送邀请
-- 群聊不再提供“输入群号加入”，只能通过好友邀请进入
-- 群主在成员资料页可把群主转给其他成员；群主排成员列表首位，其余成员按入群时间升序；群成员头像区固定最多显示 3 行并在内部滚动，不会撑长详情页
-- 文件上传/下载
-- TLS 加密传输、PBKDF2 密码存储、登录/IP 限流
-- 异步日志、运行指标、连接背压
+| 场景 | 支持的操作 |
+| --- | --- |
+| 账号与好友 | 注册登录、编辑头像和签名、按账号查找好友、处理申请、设置好友备注 |
+| 私聊 | 发送文本、表情、图片和文件，查看在线状态、正在输入提示及已发送、已送达、已读状态 |
+| 群聊 | 创建最多 200 人的群、邀请好友、按群 ID 申请加入、群主审批、修改群昵称、转让群主和解散群聊 |
+| 会话管理 | 保存未读数和阅读进度，重连后补收离线消息，搜索本地记录并跳转到对应气泡 |
+| 桌面交互 | 浅色和深色主题、无边框窗口、拖拽或粘贴图片、附件下载与断点续传 |
 
-## 构建
 
-依赖：
+## 快速运行
 
-- Qt 6.12（Core/Gui/Widgets/Network/Sql）
-- CMake 3.21+、Ninja
-- MinGW-w64 或对应平台编译器
-- OpenSSL 运行库（Qt 安装包自带）
+### 在一台电脑上启动三个客户端
+
+下面的 PowerShell 命令从仓库根目录执行。示例使用 Windows、Qt 6.12.0、MinGW 13.1 和 Ninja，安装路径与 [CMakePresets.json](CMakePresets.json) 一致。
+
+- 构建需要 CMake 3.21+、C++17 编译器和 Qt 6.4+ 的 Core、Gui、Widgets、Network、Sql 模块。开启测试还需要 Qt Test。
+- 运行需要 Qt 的 SQLite 驱动 `QSQLITE` 和可用的 TLS 后端。示例环境使用 OpenSSL 3，请确保相应的运行库可被程序找到。
+- 联调脚本和开发证书生成工具使用 Python 3。建议使用独立的 Python 虚拟环境。
 
 ```powershell
-C:\Qt\Tools\CMake_64\bin\cmake.exe --preset mingw64-debug
-C:\Qt\Tools\Ninja\ninja.exe -C build\debug
+$env:Path = "C:\Qt\Tools\CMake_64\bin;C:\Qt\Tools\Ninja;C:\Qt\Tools\mingw1310_64\bin;C:\Qt\6.12.0\mingw_64\bin;$env:Path"
+python -m pip install -r tools/requirements.txt
+cmake --preset mingw64-debug -DBUILD_TESTING=ON
+cmake --build --preset mingw64-debug --target ChatClient ChatServer ChatScenarioHost -j 5
+python tools/chat_sandbox.py --clients 3
 ```
 
-运行前把 Qt 的 `bin` 和 MinGW 的 `bin` 加入 `PATH`。
+[联调脚本](tools/chat_sandbox.py) 会生成临时证书，在本机随机端口启动 `ChatScenarioHost`，并为每个客户端分配独立的数据目录。无需另开服务端。关闭所有客户端后，服务端自动退出。`build/debug/sandbox-*/` 会保留数据库和私钥，方便排查问题。
 
-## TLS 证书
+**建议体验流程**
 
-服务端只接受 TLS 连接，首次运行前生成开发证书：
+1. 在三个窗口分别注册并登录 A、B、C 三个不同的账号。
+2. A 点击「+」→「添加好友|群聊」，按账号查找 B。B 在「通信录」中通过申请，双方发送私聊消息。
+3. A 与 B 创建群聊，C 在同一查找窗口选择「群聊」，输入群 ID 并留言。A 审批后，三人即可在群内聊天。
+4. 发送一个较大的文件，在传输过程中继续发送文字。让 B 离线后再发几条消息，重新登录 B 查看补发结果。
+
+如果 Qt 安装路径不同，可在 Qt Creator 中打开根目录的 [CMakeLists.txt](CMakeLists.txt)，选择对应套件，启用 `BUILD_TESTING` 并构建上述三个目标。构建目录变化时，给脚本传入 `--build <构建目录>`。预设使用的 MinGW 和 Qt 的 `bin` 目录应优先于其他工具链，CMake 不会自动复制运行库。
+
+### 单独启动服务端和客户端
+
+使用上一步的构建结果。首次运行时执行 `python tools/gen_dev_cert.py` 生成本机开发证书。随后在两个已配置好运行库路径的终端里分别执行以下命令。
 
 ```powershell
-python -m pip install cryptography
-python tools/gen_dev_cert.py
+# 终端 1
+.\build\debug\Server\ChatServer.exe
+
+# 终端 2
+.\build\debug\Client\ChatClient.exe
 ```
 
-默认写到：
+独立服务端默认监听所有 IPv4 接口的 `8888` 端口。客户端默认连接 `127.0.0.1:8888`，可直接读取本机服务端的开发证书。只想在本机演示时，优先使用上面的回环联调脚本。
 
-```text
-%APPDATA%\MyChat\ChatServer\certs\server.crt
-%APPDATA%\MyChat\ChatServer\certs\server.key
+| 配置或数据 | 默认位置与用途 |
+| --- | --- |
+| 客户端连接配置 | `ChatClient.exe` 同目录的 `config.ini`，首次运行时生成。修改 `[server]` 下的 `ip` 和 `port`。源码中的 `Client/config.ini` 不会随构建自动复制 |
+| 客户端数据 | `%APPDATA%\MyChat\ChatClient\accounts\<uid>\`，每个账号有独立的 `account.db` 和 `account.json` |
+| 服务端数据 | `%APPDATA%\MyChat\ChatServer\`，包含 `chatserver.db`、`files/`、`logs/` 和 `certs/` |
+| 自定义路径 | 用 `MYCHAT_DATA_DIR` 按进程覆盖数据目录。服务端证书与私钥用 `MYCHAT_TLS_CERT`、`MYCHAT_TLS_KEY` 指定，客户端信任证书用 `MYCHAT_TLS_CA` 指定 |
+
+## 架构与源码
+
+客户端按 MVP 划分界面和交互逻辑，服务端按请求分发、业务服务和数据访问分层。双方用 [Common/protocol.h](Common/protocol.h) 定义消息类型和字段，通过带大端长度前缀的 JSON 帧通信。
+
+```mermaid
+flowchart TB
+    subgraph Client[ChatClient 桌面客户端]
+        UI[Qt Widgets 窗口与控制器] <--> P[Presenter]
+        P <--> S[消息与文件服务]
+        S <--> L[(LocalStore / SQLite)]
+        S <--> N[ChatClient / FileChannel]
+    end
+    N <-->|聊天 TLS 连接| G
+    N <-->|文件 TLS 连接| G
+    subgraph Server[ChatServer 服务端]
+        G[连接与会话管理] <--> D[RequestDispatcher]
+        D --> B[认证 / 好友 / 群组 / 消息 / 文件服务]
+        B --> R[Repository] --> DB[(SQLite)]
+        B --> W[FileIoWorker] --> F[附件目录]
+    end
 ```
 
-服务端默认从数据目录的 `certs/` 读取证书。客户端同机运行时会自动查找
-`../ChatServer/certs/server.crt` 作为 CA；跨机器或自定义目录时设置：
+| 源码入口 | 主要职责 |
+| --- | --- |
+| [Client/ui](Client/ui) · [Client/factories](Client/factories) | `MainWindow` 组装会话、详情和附件控制器，`MessageRenderer` 与 `MessageWidgetFactory` 负责时间线和气泡 |
+| [Client/presenters](Client/presenters) | 协调登录、联系人、群聊、搜索与聊天，用 Qt 信号和槽更新界面 |
+| [Client/services](Client/services) · [Client/net](Client/net) | 管理消息状态、重试和文件任务，维护两条 TLS 连接 |
+| [Client/store](Client/store) | `LocalStore` 提供统一访问入口，按账号保存消息、会话和资料缓存 |
+| [Server/chatserver.cpp](Server/chatserver.cpp) · [请求分发](Server/requestdispatcher.h) | 处理连接、拆帧、鉴权和限流，把请求交给对应服务 |
+| [Server/services](Server/services) · [Server/repositories](Server/repositories) | 业务服务检查权限和状态，数据访问层执行查询与事务 |
+| [Common](Common) · [tools](tools) | 两端共享协议、账号和群规则、文件分片工具。Python 脚本负责证书生成和多实例联调 |
 
-```text
-MYCHAT_TLS_CERT=<server.crt>
-MYCHAT_TLS_KEY=<server.key>
-MYCHAT_TLS_CA=<server.crt>       # 客户端
-```
+日常运行只需 `ChatClient` 和 `ChatServer` 两个程序。Qt Creator 项目树里的 `ChatStorage`、`ServerStorage` 等是可复用的静态库，`ClientUi` 是对象库。应用和测试复用编译结果。`BUILD_TESTING` 默认关闭，已有构建目录会沿用 CMake 缓存中的值。
 
-如果服务端使用自定义 `MYCHAT_DATA_DIR`，请把证书放到该目录的 `certs/`，
-或者同时设置 `MYCHAT_TLS_CERT` / `MYCHAT_TLS_KEY`；客户端再设置 `MYCHAT_TLS_CA`。
+### 一条消息如何从发送走到已读
 
-仅本地调试可以设置 `MYCHAT_TLS_INSECURE=1` 跳过证书校验，**不要用于生产**。
+1. **发送前先落库。** [MessageService](Client/services/messageservice.cpp) 保存待发送消息。未收到回显时，[重试管理器](Client/services/messageretrymanager.cpp) 每隔 5 秒使用原 `request_id` 重发，每轮含首次发送最多 3 次。
+2. **服务端识别重复请求。** 私聊和群聊分别对 `(from_id, request_id)` 建立唯一索引。即使写库成功后回显丢失，重试仍能取回原消息 ID。相同请求 ID 携带不同内容会被拒绝。
+3. **接收端保存成功后确认。** 重复投递按消息类型和服务端 ID 去重，避免重复气泡和未读计数。断线期间未确认的消息在登录后分批补发。
+4. **区分送达与阅读。** 私聊在窗口激活且会话显示最新消息时推进已读状态。群聊按成员记录投递进度，乱序确认会等待缺口补齐，阅读状态保存在本机。
 
-## Token 会话
+### 文件和聊天为什么能同时进行
 
-登录成功后服务端返回一个 64 位十六进制 token：
+[文件通道](Client/net/filechannel.cpp) 使用一次性票据，在同一端口建立独立的 TLS 连接。上传或下载积压时，文件通道单独控制读写速度。客户端把磁盘读写、摘要计算和图片处理交给[后台线程](Client/services/filetransferworker.cpp)。两个通道仍共享机器带宽和 CPU。
 
-- 服务端只保存 token 的 SHA-256 哈希，每个用户同一时间只有一个有效 token；
-- 客户端断线后自动重连，并用 token 重新登录，不需要重新输入密码；
-- token 每次使用都会轮换，旧 token 立即失效；
-- 默认有效期 7 天，可用 `MYCHAT_TOKEN_TTL_SEC` 调整；
-- 客户端 token 只保存在内存中，重启客户端后仍需要密码登录；
-- token 轮换后旧 token 立即失效。如果轮换响应在网络中丢失，客户端会提示会话过期，需要重新登录。
+单个文件最大 **50 MiB**，每片 **400 KiB**。磁盘文件按完整分片续传，下载通过 SHA-256 校验后再改为正式文件名。重启后重新选择同一文件或再次点击下载即可利用已有分片。剪贴板图片和内存预览不保留断点。
 
-token 登录失败（过期/被轮换/服务端数据被清理）时，客户端主窗口顶部会显示
-“会话已过期，请重启客户端重新登录”。
+### 会话安全
 
-## 群成员资料缓存
+服务端使用 PBKDF2 保存密码派生值，限制登录频率。客户端在内存中保留重连令牌，服务端只保存令牌摘要。令牌默认 7 天过期，每次重连登录成功后轮换，重启客户端需重新输入密码。TLS 保护客户端与服务端之间的传输，服务端可以读取消息内容。
 
-群消息推送只携带 `group_id + from_id + 消息内容`，昵称和头像由客户端本地缓存补齐：
+## 测试与性能
 
-- 本地库保存 `group_member_profiles` 和 `group_profile_meta(version)`；
-- 打开群聊时按 `profile_version` 判断是否向服务端拉取成员快照；
-- 成员入群、改群昵称时服务端递增版本并推送最新快照；
-- 缓存未命中时先用“用户 #id”/首字默认头像渲染，再异步请求；
-- 请求超时不会阻塞渲染，快照迟到时仍会更新缓存和已有气泡；
-- 退群成员的资料保留为 `active=0`，历史消息仍能显示原头像。
+[测试记录](TESTING.md) 包括消息重投、断点续传、好友与群聊一致性、异常恢复、桌面稳定性和弹窗生命周期。以下为已有的本机测量结果，环境与统计方法见各项记录。
 
-## 消息可靠性
+| 场景 | 结果 |
+| --- | --- |
+| [12 人群聊突发测试](TESTING.md#并发突发测试) | 12 个客户端对象在同一进程内连接独立服务端。发送 240 条群消息，其余成员合计接收 2,640 条 |
+| [200 条短文本气泡](TESTING.md#聊天气泡内存测试) | 控件数从 3,400 降至 1,000，进程私有内存增量中位数从 67.9 MiB 降至 29.4 MiB，下降 56.7% |
 
-### 发送重试与失败状态
+这些结果反映本机回环网络和指定界面场景的表现，公网延迟和多机并发容量仍需单独测量。
 
-- 单聊和群聊先写入本地数据库，再发送。每轮发送间隔 5 秒，未收到服务端回显时最多发送 3 次。断线暂停计时，重新登录或重启后使用原请求 ID 恢复仍在发送中的消息，重试次数重新计算。
-- 重试复用同一个非空 `request_id`。单聊表和群聊表各自通过 SQLite 唯一索引 `(from_id, request_id)` 去重。只要原记录仍在，服务端重启后重试也会复用首次写入的消息 ID 和时间戳。
-- 重复请求的接收者、正文、类型、文件名和文件大小必须一致。请求 ID 缺失或内容冲突时，服务端返回操作失败。
-- 启动时自动升级已有消息表，历史消息的 `request_id` 保留为 NULL，无法追溯去重。重复请求仍可能触发网络重投，接收端以消息类型和服务端 ID 去重。
-- 3 次仍失败后停止重试，气泡显示“发送失败”，已失败的消息不自动续发。迟到的成功回显可以修正失败状态。
-- 非好友单聊额外显示“消息发送失败，你还不是对方好友”。
-
-### 投递确认与离线补发
-
-- 私聊和群聊接收端在本地保存成功后才发送确认（ACK）。重复收到相同类型、相同服务端 ID 的消息时再次确认，不重复插入消息、创建气泡或增加未读数。
-- 私聊的已发送、已送达、已读状态依次推进，允许直接跳到已读。服务端保存待同步的回执，直到原发送者确认。接收端保留尚未确认的已读进度，重连时补报。
-- 群聊按成员记录投递进度。乱序确认先单独保存，补齐缺口后按该群实际消息顺序推进游标。群聊 ACK 只代表本地保存成功，群聊已读状态仅保存在本机。
-- 登录时私聊和群聊分别按每批 32 条补发，私聊状态通知每批 100 条。收到批尾确认后继续翻页。批尾确认丢失时，下一次登录会从未确认记录重新开始。网络允许重复投递。
-- 请同步升级客户端和服务端。旧客户端不会响应群聊的 `ack_required`，可能导致反复补发或后续批次等待。数据库自动增加所需表和字段，旧版已标记送达或已推进群游标的历史记录无法追溯确认。
-
-### 未读消息和已读进度
-
-- 每个账号使用自己的本地数据库。会话表按 `(peer_type, peer_id)` 保存未读数 `unread_count` 和已读入站消息的最大本地编号 `last_read_local_id`。逐条阅读状态仍以消息记录为准，迟到的旧消息也会计入未读。
-- 升级时按已有消息状态回填一次。只统计明确已送达、尚未阅读的对方消息，历史状态不明确的记录不会产生未读提示。重复投递、本人发送的消息不增加未读数。
-- 窗口激活且显示会话最新消息时，按会话批量标记已读，包括最近 200 条之外的未读。窗口最小化、切换到通讯录、向上查看历史消息时保留未读。搜索定位到较早的历史窗口时，重新从会话列表打开可返回最新消息。
-- 免打扰仅隐藏好友会话的未读角标，取消后恢复真实数量。私聊待发送回执与已读状态一起提交，离线时留待重连补报。群聊仅记录本机阅读进度。
-
-### 数据库操作失败时的行为
-
-- 本地消息写入失败时保留输入框草稿，不创建发送气泡，也不发起网络请求。聊天记录读取失败时保留当前会话。未读消息的阅读进度保存失败时保留未读提示。
-- 服务端无法查询消息权限或保存消息时，返回带有 `retryable=true` 的 `Operation_result`。客户端继续使用已有重试计时器和原请求 ID。明确的权限拒绝或请求冲突则结束重试。旧客户端不识别该字段，请同步升级。
-- 好友列表、群列表或申请列表读取失败时返回错误，保留客户端已有列表。审批写入失败后服务端尝试重新下发待处理申请。离线消息或回执读取失败时，重新登录可再次拉取。
-- 群备注以本地保存成功为准。服务端已确认的资料变更即使缓存更新失败也会显示，客户端另行提示缓存异常。群资料、成员和成员版本使用同一事务保存。
-
-## 文件流式传输
-
-### 独立的聊天与文件连接
-
-- 客户端和服务端需要同步升级。两条 TLS 连接使用同一个服务端口（默认 8888），不需要额外开放端口。服务端的总连接数和每 IP 连接数限制按实际连接数量计算。
-- 聊天连接负责登录、文本、回执及附件元数据。首次上传或下载时通过聊天连接申请有效期为 30 秒的一次性凭证，再建立文件连接。服务端只保存凭证摘要，绑定后立即失效。文件连接不参与在线用户路由，也不触发重复登录。
-- 文件分片和文件操作回执只走文件连接。文件连接断开后聊天保持在线，下次传输按需重新建立。聊天连接断开时同时关闭对应的文件连接。两条连接仍共享设备带宽和 CPU。
-- `FileChannelTest` 使用临时数据库、随机本机端口和临时 TLS 证书，验证上传回执和下载分片暂停接收时的聊天收发。TLS 联调用例需要 Python 和 `tools/requirements.txt` 中的依赖。
-
-### 分片和流量控制
-
-- 单个附件上限为 50 MiB，分片大小为 400 KiB。磁盘文件逐片读取，下载先写入临时文件，完整接收并通过 SHA-256 校验后才改为正式文件名。图片预览和剪贴板图片仍需使用内存。
-- 客户端 `FileTransferWorker` 在独立线程处理文件读写、Base64 转换、图片压缩和解码。`FileTransferService` 在原线程管理任务、超时和网络发送，窗口控件与套接字保持在各自所属线程。
-- 同时允许一个上传和三个下载。上传缓冲达到 1 MiB 时延后读取下一片。接收端每轮最多处理一个下载分片，工作队列达到四片时仅暂停文件连接的读取，队列释放后继续。
-- 客户端和服务端校验分片顺序，服务端在提交前核对声明的文件大小。
-
-### 文件完整性
-
-- 服务端在 `files.sha256` 中保存磁盘文件上传时提供的 SHA-256，上传提交前校验内容。普通下载和续传都会在发送第一片前重新核对服务端文件，损坏时返回失败。
-- 服务端启动时自动为旧版数据库补列。历史文件和未提供原始摘要的内存上传仍可下载，下载到磁盘时可验证传输内容与当次服务端文件是否一致，无法追溯上传之后、下载之前的损坏。
-- 下载路径已有文件时，客户端在工作线程核对文件摘要。优先使用当前会话已验证的摘要，没有时向服务端请求带摘要的分片。内容不同会提示移走原文件，不覆盖或标记下载成功。
-
-### 断点续传
-
-- 对磁盘文件，客户端在后台计算 SHA-256。服务端按账号、文件大小和摘要识别未完成的上传，返回下一片编号 `next_seq`。下载按文件 ID 和目标文件名识别，客户端在请求中携带 `start_seq`。接收端以实际写入的完整分片为准，不完整的尾片重新传输。
-- 文件连接意外断开后，聊天仍在线时等待 500 毫秒再尝试恢复。聊天也断开时等待重新登录。每个任务最多自动恢复一次。应用重启后，重新选择同一文件上传，或再次点击同一附件下载，可以沿用已有分片。
-- 自动续传前会重新核对源文件摘要。文件已改变时停止自动发送。最终校验失败会丢弃损坏的临时文件。剪贴板、压缩后的图片及内存预览不保留断点。
-- 临时文件保存在文件目录的 `.mychat-parts` 子目录，服务端启动时和客户端首次使用下载目录时清理超过 7 天且未加锁的残片。
-
-## 好友/群聊详情
-
-- 单聊右上角“···”进入好友详情：头像、昵称、账号；
-- 好友详情底部“删除好友”，二次确认；只删除好友关系，不删除本地聊天记录；
-- 群聊详情底部普通成员显示“退出群聊”，群主显示“解散群聊”，均需二次确认；群主不能直接退出，必须先转移群主或解散群聊；
-- 删除好友后服务端不主动通知对方，对方下次拉取好友列表时才会消失；
-- 非好友单聊会被服务端拒绝，发送方气泡显示“消息发送失败，你还不是对方好友”。
-
-## 登录后的本地资料
-
-登录成功后客户端依次请求：
-
-```text
-Friend_list
-Group_list
-  -> 每个群的 Group_member_list
-```
-
-本地保存：
-
-- `user_profiles`：好友账号/昵称/头像；
-- `group_info`：群名/群主/成员数/资料版本；
-- `group_member_profiles`：群成员账号/昵称/群昵称/头像。
-
-会话项（ChatItem）和消息气泡优先使用这些本地资料渲染，网络只负责补充和更新缓存。
-
-## P0 产品功能
-
-- 个人资料：昵称、个性签名、头像选择，修改后同步好友和群成员缓存；
-- 在线状态：好友列表显示在线/离线，登录/登出实时推送；
-- 正在输入：单聊/群聊输入时提示，1.8 秒无输入自动结束；
-- 好友设置：备注、免打扰、黑名单；黑名单双向拒绝单聊；
-- 体验：高 DPI、Ctrl+Enter 发送、Esc 返回、拖拽图片发送、统一列表样式；
-- 主窗口/登录窗口无边框自定义标题栏：拖动、最小化、最大化/还原、关闭、右下角缩放；
-- 浅色/深色主题切换，标题栏按钮切换并持久化；
-- Windows 11 使用 DWM 圆角，Windows 10+ 尝试 DWM 边框阴影。
-
-## 单聊好友资料缓存
-
-好友列表仍从服务端拉取，但收到 `Friend_list_result` 后会写入本地 `user_profiles`：
-
-- `Single_chat` 推送只带 `from_id + 内容`，不再带账号/昵称；
-- 单聊历史优先按 `from_id` 查本地好友资料；
-- 单聊消息或历史打开时缓存未命中，会主动请求 `Friend_profile`；
-- `Friend_profile_result` 返回后写入本地并刷新当前单聊气泡；
-- 好友资料更新（下次好友列表拉取）后会刷新当前会话已有气泡；
-- 本地缓存只用于显示，单聊/群聊权限始终由服务端数据库判断；
-- 服务端会校验单聊双方好友关系，非好友消息直接拒绝。
-
-## 本地账号目录
-
-本地数据按 `uid` 放在：
-
-```text
-<AppData>/MyChat/ChatClient/accounts/<uid>/
-  account.db       # 好友/群/资料/会话/消息
-  account.json     # 个人账号资料快照
-```
-
-`uid` 当前就是 `users.user_id`。账号改名只更新 `account.json` 和服务端资料，
-目录名不变。测试时使用隔离目录，保留日常账号和聊天记录。
-
-## 场景测试
-
-详见[桌面聊天测试清单和性能基线](TESTING.md)。开启 `BUILD_TESTING` 后可单独构建 `ChatScenarioTest`、`MessageReliabilityTest`、`FileReliabilityTest` 和 `ChatClient`，用 `python tools/chat_sandbox.py` 启动三个独立客户端和一个本机测试服务。
-
-好友与群聊一致性、桌面异常恢复、数据库恢复、并发和长时间运行分别对应 `SocialConsistencyTest`、`DesktopRecoveryTest`、`DatabaseRecoveryTest`、`ConcurrentChatTest` 和 `DesktopStabilityTest`。Windows 下构建最后一项后可运行 `./tools/desktop_soak.ps1 -Seconds 1800` 记录内存和句柄变化。
-
-## 运行
+开启测试后，可按目标构建和运行。下面仅选择快捷查找和待处理入群申请两项。
 
 ```powershell
-build\debug\Server\ChatServer.exe
-build\debug\Client\ChatClient.exe
+cmake --build build/debug --target QuickSearchTest PendingGroupRequestTest -j 5
+ctest --test-dir build/debug -R '^(QuickSearchTest|PendingGroupRequestTest)$' --output-on-failure
 ```
-
-服务端数据目录默认是 `%APPDATA%\MyChat\ChatServer`，可用 `MYCHAT_DATA_DIR` 覆盖。
-
-### Windows 运行库冲突
-
-如果启动时报：
-
-```text
-无法定位程序输入点 __emutls_v/_ZSt11__once_call
-```
-
-说明运行时加载了**另一个 MinGW** 的 `libstdc++-6.dll`。本项目用 Qt 自带的
-`C:\Qt\Tools\mingw1310_64` 编译，CMake 已自动把匹配的
-`libstdc++-6.dll`、`libgcc_s_seh-1.dll`、`libwinpthread-1.dll` 复制到 exe 旁边。
-
-如果仍然报错，请在 Qt Creator 中检查：
-
-- **Projects → Build & Run → Run → Environment**，把
-  `C:\Qt\6.12.0\mingw_64\bin` 和 `C:\Qt\Tools\mingw1310_64\bin` 放到
-  `D:\mingw64\bin` 之前；
-- 或者从用户 PATH 中移除不需要的 `D:\mingw64\bin`，重启 Qt Creator；
-- 确认 Kit 的编译器是 Qt 6.12.0 的 MinGW 13.1，而不是另一个 GCC。
-
-修改 PATH 后需要重新打开 Qt Creator（运行环境在启动时读取）。
-
-升级前请先关闭应用并备份数据库及关联文件。启动时程序会检查表结构并执行支持的迁移。若数据库打开或升级失败，请先检查日志、磁盘空间和目录权限，保留原库以便排查。
-
-## 开发说明
-
-- 证书和私钥不提交到仓库（`.gitignore` 已忽略 `certs/`、`*.key`）；
-- 开发证书是自签名的，仅用于本地；
-- `tools/gen_dev_cert.py` 依赖 Python `cryptography`。

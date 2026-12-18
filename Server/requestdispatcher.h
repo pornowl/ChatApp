@@ -5,7 +5,7 @@
 
 class QTcpSocket;
 
-// 只登记客户端可发起的请求。未登记的类型（包括响应、搜群和直接入群）沿用静默忽略行为。
+// 只登记客户端可发起的请求。未登记的消息类型直接忽略。
 template<class Receiver>
 class RequestDispatcher
 {
@@ -42,6 +42,8 @@ class RequestDispatcher
         SERVER_ROUTE(Typing, profile, handleTypingMsg),
 
         SERVER_ROUTE(Group_create, groups, handleGroupCreateMsg),
+        SERVER_ROUTE(Group_search, groups, handleGroupSearchMsg),
+        SERVER_ROUTE(Group_join, groups, handleGroupJoinMsg),
         SERVER_ROUTE(Group_request_list, groups, handleGroupRequestListMsg),
         SERVER_ROUTE(Group_request_reply, groups, handleGroupRequestReplyMsg),
         SERVER_ROUTE(Group_list, groups, handleGroupListMsg),

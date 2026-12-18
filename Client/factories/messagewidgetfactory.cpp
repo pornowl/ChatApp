@@ -5,8 +5,7 @@ namespace MessageWidgetFactory {
 TextBubble *create(const QString &body, int kind, const Options &options, QWidget *parent)
 {
     auto *bubble = new TextBubble(parent);
-    bubble->setHeader(options.sender, options.time, options.self);
-    bubble->setAvatar(options.avatar, options.sender);
+    bubble->setHeader(options.sender, options.time, options.self, options.avatar);
     bubble->setSenderId(options.senderId);
     if (!options.status.isEmpty())
         bubble->setStatus(options.status);

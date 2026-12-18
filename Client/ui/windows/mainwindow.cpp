@@ -351,6 +351,7 @@ void MainWindow::applyTheme()
 
     m_page->applyTheme();
     m_details->applyTheme();
+    applyQuickAddTheme();
 
     // QSplitterHandle 只作为不可见的拖拽热区，悬停/按下都不画颜色条
     ui->mainSplitter->setStyleSheet(QStringLiteral(
@@ -407,25 +408,19 @@ void MainWindow::switchListPage(int index)
 
 void MainWindow::on_btnQuickAdd_clicked()
 {
-    if (m_quick_add_menu)
-    {
-        m_quick_add_menu->close();
-        m_quick_add_menu->deleteLater();
-        m_quick_add_menu = nullptr;
-    }
+    if (!m_quick_add_menu)
+        setupQuickAddMenu();
 
-    const AppTheme &t = AppTheme::instance();
+    const QPoint pos = ui->btnQuickAdd->mapToGlobal(QPoint(0, ui->btnQuickAdd->height() + 4));
+    m_quick_add_menu->move(pos);
+    m_quick_add_menu->show();
+}
+
+void MainWindow::setupQuickAddMenu()
+{
     auto *menu = WindowEffects::createPopup(this);
     menu->setObjectName(QStringLiteral("quickAddMenu"));
     menu->setFixedSize(160, 86);
-    menu->setStyleSheet(QStringLiteral(
-        "QWidget#quickAddMenu { background:%1; border:1px solid %2; border-radius:8px; }"
-        "QPushButton { border:none; background:transparent; color:%3; text-align:left;"
-        " padding:7px 12px; border-radius:6px; font-size:13px; }"
-        "QPushButton:hover { background:%4; }")
-        .arg(t.css(t.panelBg()), t.css(t.borderColor()),
-             t.css(t.textPrimary()), t.css(t.hoverBg())));
-
     auto *layout = new QVBoxLayout(menu);
     layout->setContentsMargins(6, 6, 6, 6);
     layout->setSpacing(2);
@@ -449,9 +444,21 @@ void MainWindow::on_btnQuickAdd_clicked()
     });
 
     m_quick_add_menu = menu;
-    const QPoint pos = ui->btnQuickAdd->mapToGlobal(QPoint(0, ui->btnQuickAdd->height() + 4));
-    menu->move(pos);
-    menu->show();
+    applyQuickAddTheme();
+}
+
+void MainWindow::applyQuickAddTheme()
+{
+    if (!m_quick_add_menu)
+        return;
+    const AppTheme &t = AppTheme::instance();
+    m_quick_add_menu->setStyleSheet(QStringLiteral(
+        "QWidget#quickAddMenu { background:%1; border:1px solid %2; border-radius:8px; }"
+        "QPushButton { border:none; background:transparent; color:%3; text-align:left;"
+        " padding:7px 12px; border-radius:6px; font-size:13px; }"
+        "QPushButton:hover { background:%4; }")
+        .arg(t.css(t.panelBg()), t.css(t.borderColor()),
+             t.css(t.textPrimary()), t.css(t.hoverBg())));
 }
 
 void MainWindow::openAddFriendDialog()

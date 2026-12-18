@@ -54,6 +54,8 @@ public:
 
 private:
     void switchListPage(int index);
+    void setupQuickAddMenu();
+    void applyQuickAddTheme();
     void openAddFriendDialog();
 
 private slots:

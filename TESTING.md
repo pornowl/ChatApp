@@ -138,6 +138,86 @@ CTest 默认执行约 12 秒的短测。Windows 长测从仓库根目录直接�
 
 最后 10 分钟客户端平均私有内存比前一段高 4.38 MiB，最后 5 分钟句柄数为 438–439。控件数稳定，仍需更长的采样或堆分析才能判断这部分增长是否有泄漏。长测使用本轮数据库备份保护改动前的服务端测试进程，更新后在相同构建目录重跑短测。
 
+## 弹窗生命周期与内存检测
+
+```powershell
+cmake --build build/debug --target PopupLifecycleTest -j 5
+ctest --test-dir build/debug -R '^PopupLifecycleTest$' --output-on-failure
+```
+
+测试使用真实 MainWindow 和独立临时数据，默认执行 5,500 次开关或切换。每次处理延迟删除事件后检查 QPointer，并在主窗口销毁后确认从属窗口已释放。
+
+| 场景 | 默认次数 | 生命周期断言 |
+|---|---:|---|
+| 表情、个人资料、快捷添加 | 每类 1,000 | 第一次创建后复用。快捷添加在主题切换后保留实例并更新样式 |
+| 好友与群聊详情 | 1,000 | 交替切换时复用详情窗口 |
+| 添加好友、创建群聊、图片预览 | 每类 500 | 关闭后或模态调用返回后原对象已析构 |
+
+Windows x64 下从 [Heob 发行页](https://github.com/ssbssa/heob/releases/tag/4.2) 下载 4.2，解压到 `build/tools`，也可用 `-Heob` 指定已有的 heob64.exe。确保 Qt 和 MinGW 的 bin 目录在 PATH 中。Qt Creator 也可以在「分析 → Heob」选择该程序。
+
+```powershell
+./tools/popup_memory.ps1
+./tools/popup_memory.ps1 -QuickAddOnly -Rounds 10
+./tools/popup_memory.ps1 -QuickAddOnly -Rounds 10000
+./tools/popup_memory.ps1 -QuickAddOnly -Rounds 10000 -Platform offscreen
+```
+
+脚本用 `-p0 -l2` 检查泄漏类型，关闭页保护。每次在构建目录生成独立的 `popup-*` 目录，包含 tests.txt、heap.log 和 heap.xml。测试通过表示生命周期断言成立。检查内存时还要看 heap.log 的 lost、jointly lost、indirectly lost 及分配栈，reachable 单列。不要把进程私有内存直接当作泄漏量。
+
+### 2026-12-18 实测
+
+快捷添加菜单在连续打开 1,000 次时从创建 1,000 个实例降为 1 个。改动前旧对象会在下次打开时延迟销毁。改动后首次打开才创建，后续复用按钮、布局和信号连接。
+
+Windows 11、Qt 6.12、MinGW Debug、Heob 4.2。下表是每个进程退出时三类 lost 分配的合计，各为一次采样。真实客户端由 Windows UI 自动化驱动，使用临时账号和独立的本机 TLS 测试服务。
+
+| 进程或平台 | 开关次数 | 丢失分配合计 |
+|---|---:|---:|
+| ChatClient 优化前 | 30 | 15,136 B |
+| ChatClient 优化后 | 30 | 11,376 B |
+| ChatClient 优化后 | 100 | 14,352 B |
+| 快捷添加单项，minimal | 10 / 10,000 | 9,456 / 9,456 B |
+| 快捷添加单项，offscreen | 10 / 10,000 | 11,312 / 256,672 B |
+| 独立 Qt 弹窗对照，offscreen | 10 / 10,000 | 19,888 / 258,592 B |
+
+offscreen 下增长最大的分配栈经过 qoffscreen.dll 和 QBackingStore::flush。独立对照只含 QWidget、Qt::Popup 和一个按钮，也复现了增长。使用 minimal 比较同一项操作时未观察到相同增长。全部七项在 minimal 下运行时仍有约 47 KiB 的丢失分配，其中有 Qt 图标绘制相关栈。原生客户端报告中也有 Qt、平台插件和运行库分配。当前没有定位到持续累积的项目弹窗对象，仍不能断言整个客户端零泄漏。
+
+### 快捷菜单复用后的 30 分钟复测
+
+本轮在 DesktopStabilityTest 中额外每 5 轮开关一次快捷添加菜单，并通过 QPointer 验证同一实例仍然可见。连续运行 1,800.952 秒，完成 897 轮收发、1,794 条消息、180 次快捷菜单开关、180 次详情页开关和 90 次图片预览。聊天历史逐条一致，待发队列为空。第 210 轮起的 23 个定期采样点均为 3,669 个控件和 6,047 个主窗口子对象。
+
+| 客户端测试进程 | 第 10 至 20 分钟平均私有内存 | 第 20 分钟至结束平均私有内存 | 两段均值之差 | 后 20 分钟句柄范围 |
+|---|---:|---:|---:|---:|
+| 首次长测 | 156.49 MiB | 160.87 MiB | +4.38 MiB | 432–439 |
+| 增加快捷菜单操作的复测 | 161.26 MiB | 161.99 MiB | +0.73 MiB | 445–446 |
+
+两轮操作和运行时环境有差异，仅用来观察变化趋势。复测的后半段内存波动较小，平均占用略高，不能据此推算菜单优化节省了多少内存。
+
+## 聊天气泡内存测试
+
+```powershell
+cmake --build build/debug --target BubbleMemoryTest -j 5
+ctest --test-dir build/debug -R '^BubbleMemoryTest$' --output-on-failure
+# 测内存时每个场景启动独立进程，避免前一组的分配器和缓存影响下一组。
+$env:QT_QPA_FONTDIR = "$env:SystemRoot/Fonts"
+foreach ($kind in 'text','image','file') {
+    foreach ($i in 1,2,3) {
+        ./build/debug/Client/tests/BubbleMemoryTest.exe "timeline:$kind" -platform offscreen -o "build/bubble-$kind-$i.txt,txt"
+    }
+}
+```
+
+2026-12-18，Windows 11、Qt 6.12、MinGW Debug。使用 720 × 560 的滚动区、MessageTimeline 和真实气泡工厂，两位发送者交替发消息。以显示空列表后的进程私有内存为基准，累计添加至 1、50、200 条后采样。下表为三轮独立进程的中位数，含首次字体加载、绘制、布局和缓存开销。非 Windows 环境的 deltaKiB 输出为 -1，仍执行控件断言。
+
+| 负载 | 50 条优化前 → 后 | 200 条优化前 → 后 | 200 条降幅 | 200 条 QWidget 数量变化 |
+|---|---:|---:|---:|---:|
+| 带序号的中英文和表情短文本 | 24.2 → 14.5 MiB | 67.9 → 29.4 MiB | 56.7% | 3,400 → 1,000 |
+| 64 × 64 PNG，Base64 正文 | 27.8 → 5.9 MiB | 106.1 → 21.0 MiB | 80.2% | 3,400 → 1,000 |
+| PDF 文件卡片 | 15.6 → 8.9 MiB | 60.6 → 32.5 MiB | 46.3% | 3,400 → 2,000 |
+
+正文按类型创建，短文本使用可选择的纯文本标签，长文本、多行文本和缩窄后需要折行的文本使用只读编辑器。相同头像按内容、尺寸、设备缩放和缺省字样复用 Qt 的位图缓存。图片保留原图供预览，小图按显示尺寸绘制。大图的解码内存和长文本编辑器开销需单独测量。
+
+8 个场景连续通过三轮 CTest，另通过 Windows 原生窗口验证。覆盖三种消息列表、文本选择与窗口缩放、长文本和损坏图片回退、文件卡片替换为预览、重复清空混合历史、头像共享及更新。复制到剪贴板仅在离屏环境验证，混合列表连续装载和清空 5 次，每次 200 条，清空后消息容器没有残留子控件。
+
 ## 人工验收和后续自动化清单
 
 以下保留完整的人工操作流程，部分场景已由上面的自动化用例覆盖。每项记录版本、账号、操作、期望、实际结果、日志时间与复现频率。优先处理崩溃、数据丢失、重复消息和跨账号混淆。

@@ -28,6 +28,9 @@ private slots:
         auto *chat = window.findChild<ConversationController *>();
         auto *details = window.findChild<DetailPageController *>();
         QVERIFY(chat && details);
+        auto *quickAdd = window.findChild<QPushButton *>("btnQuickAdd");
+        QVERIFY(quickAdd);
+        QPointer<QWidget> menu;
         QSignalSpy errors(chat, &ConversationController::storageError);
         QImage img(48, 48, QImage::Format_RGB32);
         img.fill(Qt::blue);
@@ -78,6 +81,11 @@ private slots:
                 ++previews;
             }
             if (cycles % 5 == 0) {
+                quickAdd->click();
+                if (!cycles) menu = window.findChild<QWidget *>("quickAddMenu");
+                QVERIFY(menu && menu->isVisible());
+                menu->close();
+                QVERIFY(!menu->isVisible());
                 details->openFriend(id, peer.info.nickname);
                 auto *panel = window.findChild<QWidget *>("detailWindow");
                 QVERIFY(panel && panel->isVisible());

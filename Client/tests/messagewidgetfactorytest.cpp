@@ -35,10 +35,11 @@ private slots:
         auto *bubble = Factory::create(text, 0, options, &parent);
         QCOMPARE(bubble->parentWidget(), &parent);
         QCOMPARE(bubble->senderId(), 42);
-        auto *editor = bubble->findChild<QTextEdit *>();
-        QVERIFY(editor);
-        QCOMPARE(editor->toPlainText(), text);
-        QCOMPARE(editor->maximumWidth(), 210);
+        auto *label = bubble->findChild<QLabel *>("labelText");
+        QVERIFY(label);
+        QCOMPARE(label->textFormat(), Qt::PlainText);
+        QCOMPARE(label->text(), text);
+        QCOMPARE(label->maximumWidth(), 210);
         QCOMPARE(Factory::previewText(text, 0), text);
         bool status = false;
         for (auto *label : bubble->findChildren<QLabel *>())
@@ -93,10 +94,13 @@ private slots:
         QWidget parent;
         const QString body = QString::fromLatin1(png().toBase64());
         auto *image = Factory::create(body, 1, {}, &parent);
-        QVERIFY(image->findChild<QTextEdit *>()->isHidden());
+        QVERIFY(!image->findChild<QTextEdit *>());
+        QVERIFY(image->findChild<QLabel *>("labelImage"));
         QCOMPARE(Factory::previewText(body, 1), QStringLiteral("[图片]"));
         auto *invalid = Factory::create("!", 1, {}, &parent);
-        QCOMPARE(invalid->findChild<QTextEdit *>()->toPlainText(), QStringLiteral("[图片]"));
+        auto *fallback = invalid->findChild<QLabel *>("labelText");
+        QVERIFY(fallback);
+        QCOMPARE(fallback->text(), QStringLiteral("[图片]"));
         QVERIFY(!Factory::create("{", 2, {}, &parent)->isImageAttachment());
         QCOMPARE(Factory::storedPreview("{"), QString("{"));
     }

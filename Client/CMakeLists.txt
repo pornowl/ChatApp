@@ -135,10 +135,13 @@ if(BUILD_TESTING)
 
     foreach(target IN ITEMS MainWindowTest ConversationControllerTest ReadProgressTest
             ClientDatabaseFailureTest ClientDeliveryTest AttachmentControllerTest
-            ChatPageTest MessageRendererTest FramelessWindowTest)
+            ChatPageTest MessageRendererTest FramelessWindowTest PopupLifecycleTest BubbleMemoryTest)
         add_ui_test(${target})
         set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests")
     endforeach()
+    if(WIN32)
+        target_link_libraries(BubbleMemoryTest PRIVATE psapi)
+    endif()
     set_target_properties(AttachmentControllerTest PROPERTIES AUTOUIC_SEARCH_PATHS "${CMAKE_CURRENT_SOURCE_DIR}/ui/windows")
     add_ui_test(UiComponentsTest)
     add_ui_test(RoundedSurfaceTest)

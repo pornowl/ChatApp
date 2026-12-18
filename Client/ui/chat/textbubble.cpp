@@ -6,6 +6,8 @@
 
 #include <QImage>
 #include <QPixmap>
+#include <QPixmapCache>
+#include <QCryptographicHash>
 #include <QGraphicsDropShadowEffect>
 #include <QDialog>
 #include <QScreen>
@@ -132,38 +134,14 @@ TextBubble::TextBubble(QWidget *parent)
 
     m_name = new QLabel(this);
     m_name->setObjectName(QStringLiteral("labelName"));
-    m_name->setStyleSheet("color:#888; font-size:11px");
+    m_name->setTextFormat(Qt::PlainText);
 
-    m_text = new BubbleTextEdit(this);
-    m_text->setObjectName(QStringLiteral("labelText"));
-
-    // 图片消息用这个 label 显示（默认隐藏）
-    m_image = new QLabel(this);
-    m_image->setObjectName(QStringLiteral("labelImage"));
-    m_image->setStyleSheet("border-radius:8px;");
-    m_image->setVisible(false);
-    m_image->setCursor(Qt::PointingHandCursor);
-    m_image->setToolTip(QStringLiteral("点击查看大图"));
-    m_image->installEventFilter(this);
-
-    // 文件消息（kind=2）：FileIcon + 文件名 / 大小 / 类型
-    m_file = new FileMessageWidget(false, this);
-    m_file->setVisible(false);
-    connect(m_file, &FileMessageWidget::downloadRequested, this, [this]()
-    {
-        emit fileClicked(m_fileId, m_fileName);
-    });
-
-    // 时间：之前在 setHeader() 里直接用了，但从来没 new 过，一调用就是空指针崩溃
     m_time = new QLabel(this);
     m_time->setObjectName(QStringLiteral("labelTime"));
-    m_time->setStyleSheet("color:#9aa0a6; font-size:11px;");
+    m_time->setTextFormat(Qt::PlainText);
     m_time->setVisible(false);   // 没有时间就不占位
 
     m_col->addWidget(m_name);
-    m_col->addWidget(m_image);
-    m_col->addWidget(m_file);
-    m_col->addWidget(m_text);
     m_col->addWidget(m_time);
     m_col->addStretch(1);
 
@@ -188,97 +166,121 @@ void TextBubble::applyTheme()
     const AppTheme &t = AppTheme::instance();
     m_name->setStyleSheet(QStringLiteral("color:%1; font-size:11px;")
                               .arg(t.css(t.textSecondary())));
-    m_text->setStyleSheet(QStringLiteral(
-        "QTextEdit#labelText { background:%1; border:none; border-radius:8px; color:%2; padding:0px; }")
-        .arg(t.css(m_is_self ? t.bubbleSelf() : t.bubbleOther()),
-             t.css(t.bubbleText())));
-    if (m_file)
-        m_file->applyTheme();
-    m_image->setStyleSheet(QStringLiteral("border-radius:8px;"));
+    updateContentStyle();
     m_time->setStyleSheet(QStringLiteral("color:%1; font-size:11px;")
                               .arg(t.css(t.mutedText())));
 }
 
+void TextBubble::updateContentStyle()
+{
+    if (!m_content)
+        return;
+    if (m_body == Body::File)
+        static_cast<FileMessageWidget *>(m_content)->applyTheme();
+    else if (m_body == Body::ShortText || m_body == Body::WrappedText)
+    {
+        const auto &t = AppTheme::instance();
+        m_content->setStyleSheet(QStringLiteral(
+            "#labelText { background:%1; border:none; border-radius:8px; color:%2; padding:0px; }")
+            .arg(t.css(m_is_self ? t.bubbleSelf() : t.bubbleOther()), t.css(t.bubbleText())));
+    }
+}
+
+void TextBubble::replaceContent(QWidget *content, Body type)
+{
+    // 始终只保留一种正文。附件预览到达后，旧卡片可能仍在处理点击事件。
+    if (m_content)
+    {
+        m_col->removeWidget(m_content);
+        m_content->hide();
+        m_content->deleteLater();
+        m_fullImage = {};
+    }
+    m_body = type;
+    m_content = content;
+    m_col->insertWidget(1, content, 0, m_is_self ? Qt::AlignRight : Qt::AlignLeft);
+    updateContentStyle();
+    content->show();
+}
+
 void TextBubble::setText(const QString &text, int maxw)
 {
-    m_text->setPlainText(text);
+    // 一行能容纳的短消息无需 QTextEdit 的视口和滚动条。
+    if (!text.contains('\n') && !text.contains('\r') && maxw > 0
+        && fontMetrics().horizontalAdvance(text) + 16 <= maxw)
+    {
+        auto *label = new QLabel(this);
+        label->setObjectName(QStringLiteral("labelText"));
+        label->setTextFormat(Qt::PlainText);
+        label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        label->setMargin(8);
+        label->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+        label->setText(text);
+        replaceContent(label, Body::ShortText);
+    }
+    else
+        setWrappedText(text);
     setMaxContentWidth(maxw);
+}
+
+void TextBubble::setWrappedText(const QString &text)
+{
+    auto *editor = new BubbleTextEdit(this);
+    editor->setObjectName(QStringLiteral("labelText"));
+    editor->setPlainText(text);
+    replaceContent(editor, Body::WrappedText);
 }
 
 void TextBubble::setAttachment(const QString &id, const QString &name, qint64 size,
                                bool preview_image, int maxw)
 {
-    m_text->hide();
     m_fileId = id;
     m_fileName = name;
     m_previewImage = preview_image;
-    m_file->setFile(id, name, size, m_is_self);
-    m_file->setVisible(true);
+    auto *file = new FileMessageWidget(m_is_self, this);
+    file->setFile(id, name, size, m_is_self);
+    connect(file, &FileMessageWidget::downloadRequested, this, [this]()
+    {
+        emit fileClicked(m_fileId, m_fileName);
+    });
+    replaceContent(file, Body::File);
     setMaxContentWidth(maxw);
 }
 
-void TextBubble::setHeader(const QString &from, const QDateTime &time, bool is_self)
+void TextBubble::setHeader(const QString &from, const QDateTime &time, bool is_self,
+                           const QString &avatar)
 {
     m_is_self = is_self;
+    const auto alignment = is_self ? Qt::AlignRight : Qt::AlignLeft;
     m_name->setText(from);
-    m_name->setAlignment(is_self ? Qt::AlignRight : Qt::AlignLeft);
-    m_time->setAlignment(is_self ? Qt::AlignRight : Qt::AlignLeft);
-    // 气泡正文靠发言者一侧，宽度保持为正文自身宽度；时间/状态标签另占一行。
-    m_col->setAlignment(m_text, is_self ? Qt::AlignRight : Qt::AlignLeft);
+    m_name->setAlignment(alignment);
+    m_time->setAlignment(alignment);
+    if (m_content)
+        m_col->setAlignment(m_content, alignment);
 
-    if (time.isValid())
-    {
-        m_timeText = time.toString("HH:mm");
-        m_time->setVisible(true);
-    }
-    else
-    {
-        m_timeText.clear();
-    }
+    m_timeText = time.toString("HH:mm");
     refreshTimeLabel();
 
-    if (is_self)
-    {
-        // 一行代码镜像整行：头像跑到右边、气泡右对齐
-        m_row->setDirection(QBoxLayout::RightToLeft);
-        setAvatar({}, QStringLiteral("我"));
-    }
-    else
-    {
-        m_row->setDirection(QBoxLayout::LeftToRight);
-        setAvatar({}, from.isEmpty() ? QStringLiteral("?") : from.left(1));
-    }
-    applyTheme();
+    m_row->setDirection(is_self ? QBoxLayout::RightToLeft : QBoxLayout::LeftToRight);
+    setAvatar(avatar, from);
+    updateContentStyle();
 }
 
 void TextBubble::showImage(const QString &base64, int maxw)
 {
-    m_text->setVisible(false);
-
-    QImage img;
-    img.loadFromData(QByteArray::fromBase64(base64.toLatin1()));
-
+    const auto img = QImage::fromData(QByteArray::fromBase64(base64.toLatin1()));
     if (img.isNull())
     {
-        m_image->setVisible(false);
-        m_text->setPlainText(QStringLiteral("[图片]"));
-        m_text->setMaximumWidth(maxw);
-        m_text->setVisible(true);
+        setText(QStringLiteral("[图片]"), maxw);
         return;
     }
-
-    const int w = qBound(80, qMin(maxw, 240), 240);
-    m_fullImage = img;
-    const QPixmap pm = QPixmap::fromImage(
-        img.scaled(w, w * 2, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-
-    m_image->setPixmap(pm);
-    m_image->setVisible(true);
+    setMaxContentWidth(maxw);
+    setImage(img);
 }
 
 bool TextBubble::eventFilter(QObject *watched, QEvent *event)
 {
-    if (watched == m_image && event->type() == QEvent::MouseButtonRelease)
+    if (watched == m_content && event->type() == QEvent::MouseButtonRelease)
     {
         showFullImage();
         return true;
@@ -330,28 +332,30 @@ void TextBubble::setImage(const QImage &img)
     if (img.isNull())
         return;
 
-    m_image->setPixmap(QPixmap::fromImage(
-        img.scaled(240, 480, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+    auto *image = m_body == Body::Image ? static_cast<QLabel *>(m_content) : nullptr;
+    if (!image)
+    {
+        image = new QLabel(this);
+        image->setObjectName(QStringLiteral("labelImage"));
+        image->setCursor(Qt::PointingHandCursor);
+        image->setToolTip(QStringLiteral("点击查看大图"));
+        image->installEventFilter(this);
+        replaceContent(image, Body::Image);
+    }
     m_fullImage = img;
-    m_image->setVisible(true);
-
-    if (m_file)
-        m_file->setVisible(false);
-    m_text->setVisible(false);
+    const int width = m_maxContentWidth > 0 ? qMin(m_maxContentWidth, 240) : 240;
+    // 小图直接共享原图像素，避免为几十像素的图片分配放大后的位图。
+    const auto preview = img.width() <= width && img.height() <= width * 2
+        ? img : img.scaled(width, width * 2, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    // 保留原来的展示尺寸，小图仅在绘制时放大。
+    image->setScaledContents(true);
+    image->setFixedSize(img.size().scaled(width, width * 2, Qt::KeepAspectRatio));
+    image->setPixmap(QPixmap::fromImage(preview));
 }
 
 void TextBubble::flashHighlight()
 {
-    // 刚重建出来的气泡还没完成 show，isVisible() 会返回 false；
-    // 这里按“有没有被显式隐藏”挑当前真正承载消息内容的控件
-    QWidget *target = nullptr;
-    if (m_text && !m_text->isHidden())
-        target = m_text;
-    else if (m_image && !m_image->isHidden())
-        target = m_image;
-    else if (m_file && !m_file->isHidden())
-        target = m_file;
-
+    auto *target = m_content;
     if (!target)
         return;
 
@@ -366,9 +370,9 @@ void TextBubble::flashHighlight()
 
     // 连续点击时只让最后一次高亮生效
     const int generation = ++m_flashGeneration;
-    QTimer::singleShot(1400, this, [this, target, generation]()
+    QTimer::singleShot(1400, target, [this, target, generation]()
     {
-        if (generation == m_flashGeneration && target)
+        if (generation == m_flashGeneration)
             target->setGraphicsEffect(nullptr);
     });
 }
@@ -381,8 +385,8 @@ void TextBubble::setStatus(const QString &status)
 
 void TextBubble::setFileDownloaded()
 {
-    if (m_file)
-        m_file->setDownloaded();
+    if (auto *file = qobject_cast<FileMessageWidget *>(m_content))
+        file->setDownloaded();
 }
 
 void TextBubble::setMaxContentWidth(int maxw)
@@ -391,17 +395,14 @@ void TextBubble::setMaxContentWidth(int maxw)
         return;
 
     m_maxContentWidth = maxw;
-    if (m_text)
+    if (m_content && m_body != Body::Image)
     {
-        m_text->setMinimumWidth(0);
-        m_text->setMaximumWidth(maxw);
-        m_text->updateGeometry();
-    }
-    if (m_file)
-    {
-        m_file->setMinimumWidth(0);
-        m_file->setMaximumWidth(maxw);
-        m_file->updateGeometry();
+        // 窗口缩窄后只升级一次，避免拖动窗口时来回销毁控件。
+        if (m_body == Body::ShortText && m_content->sizeHint().width() > maxw)
+            setWrappedText(static_cast<QLabel *>(m_content)->text());
+        m_content->setMinimumWidth(0);
+        m_content->setMaximumWidth(maxw);
+        m_content->updateGeometry();
     }
     if (m_col)
         m_col->invalidate();
@@ -412,11 +413,19 @@ void TextBubble::setMaxContentWidth(int maxw)
 
 void TextBubble::setAvatar(const QString &name, const QString &fallback_text)
 {
-    if (!m_avatar)
-        return;
-
-    m_avatar->setText(QString());
-    m_avatar->setPixmap(Avatar::pixmap(name, m_avatar->width(), fallback_text, m_avatar->devicePixelRatioF()));
+    const auto ratio = m_avatar->devicePixelRatioF();
+    const auto size = m_avatar->width();
+    // 缓存键不持有用户上传的整段 Base64，尺寸、缩放和缺省字样均参与区分。
+    const auto source = QCryptographicHash::hash(name.toUtf8(), QCryptographicHash::Sha256).toHex();
+    const auto key = QStringLiteral("bubble-avatar/%1/%2/%3/%4")
+                         .arg(size).arg(ratio).arg(QString::fromLatin1(source), fallback_text.left(1));
+    QPixmap avatar;
+    if (!QPixmapCache::find(key, &avatar))
+    {
+        avatar = Avatar::pixmap(name, size, fallback_text, ratio);
+        QPixmapCache::insert(key, avatar);
+    }
+    m_avatar->setPixmap(avatar);
 }
 
 void TextBubble::setSenderProfile(const QString &name, const QString &avatar)

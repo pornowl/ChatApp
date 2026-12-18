@@ -12,8 +12,6 @@ namespace Ui {
 class TextBubble;
 }
 
-class FileMessageWidget;
-class QTextEdit;
 
 class TextBubble : public QWidget
 {
@@ -23,7 +21,8 @@ public:
     explicit TextBubble(QWidget *parent = nullptr);
     ~TextBubble();
 
-    void setHeader(const QString &from, const QDateTime &time, bool is_self);
+    void setHeader(const QString &from, const QDateTime &time, bool is_self,
+                   const QString &avatar = {});
     void setText(const QString &text, int maxw);
     void showImage(const QString &base64, int maxw);
     void setAttachment(const QString &id, const QString &name, qint64 size,
@@ -59,6 +58,10 @@ signals:
     void fileClicked(const QString &fileId, const QString &fileName);
 
 private:
+    enum class Body { ShortText, WrappedText, Image, File };
+    void replaceContent(QWidget *content, Body type);
+    void updateContentStyle();
+    void setWrappedText(const QString &text);
     void refreshTimeLabel();
     void applyTheme();
     // 点图片：弹窗看大图
@@ -71,9 +74,8 @@ private:
     Ui::TextBubble *ui;
     QLabel *m_avatar = nullptr;
     QLabel *m_name = nullptr;
-    QTextEdit *m_text = nullptr;
-    QLabel *m_image = nullptr;
-    FileMessageWidget *m_file = nullptr;
+    QWidget *m_content = nullptr;
+    Body m_body = Body::ShortText;
     QString m_fileId;
     QString m_fileName;
     bool m_previewImage = false;

@@ -58,6 +58,7 @@ private:
         QString request_id;
         QString file_id;
         QString path;
+        QString expectedDigest;
         qint64 offset = 0;
         int seq = 0;
         int total = 0;

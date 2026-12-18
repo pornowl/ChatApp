@@ -114,14 +114,18 @@ void DetailPageController::bindGroups()
             m_group_detail->showStatus(text, error);
     });
     connect(&m_groups, &GroupPresenter::listReady, this, [this](const QList<Protocol::GroupInfo> &groups) {
+        if (m_detail_group_id <= 0)
+            return;
         for (const auto &g : groups)
         {
             if (m_detail_group_id == g.group_id)
             {
                 m_group_detail->setGroupRemark(m_groups.remark(g.group_id));
                 m_groups.requestProfile(g.group_id);
+                return;
             }
         }
+        returnToChat();
     });
     connect(&m_groups, &GroupPresenter::membersReady, this,
             [this](const Protocol::GroupMemberListResult &r) {

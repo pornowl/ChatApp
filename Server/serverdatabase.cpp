@@ -10,6 +10,8 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QSqlRecord>
+#include <QUuid>
 
 // 仅检查无法增量升级的早期结构。可兼容的新增字段在初始化时迁移。
 static bool schemaIsOutdated(const QString &path)
@@ -96,14 +98,21 @@ bool ServerDatabase::open(const QString &data_dir)
     // 仅对不兼容的早期数据库走备份重建流程。
     if (schemaIsOutdated(db_path))
     {
-        const QString backup = db_path + QStringLiteral(".bak");
-        QFile::remove(backup);
-        QFile::remove(db_path + QStringLiteral("-wal"));
-        QFile::remove(db_path + QStringLiteral("-shm"));
-        if (QFile::rename(db_path, backup))
-            LOG_WARNING() << "数据库结构过旧，已备份为" << backup << "，按新表结构重建";
-        else
-            LOG_WARNING() << "数据库结构过旧且备份失败:" << db_path;
+        // 探测连接关闭后仍有写入日志时，单独搬走主库可能丢失已提交的数据。
+        if (QFileInfo(db_path + "-wal").size() > 0 || QFile::exists(db_path + "-shm"))
+        {
+            LOG_CRITICAL() << "旧库仍有 WAL 文件，取消重建" << db_path;
+            return false;
+        }
+        QString backup = db_path + QStringLiteral(".bak");
+        if (QFile::exists(backup))
+            backup += "." + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        if (!QFile::rename(db_path, backup))
+        {
+            LOG_CRITICAL() << "旧库备份失败，取消重建" << db_path;
+            return false;
+        }
+        LOG_WARNING() << "数据库结构过旧，已备份为" << backup << "，按新表结构重建";
     }
 
     // SQLite初始化
@@ -402,9 +411,16 @@ static bool createFiles(const QSqlDatabase &db)
           "owner_id INTEGER NOT NULL,"
           "name TEXT NOT NULL,"
           "size INTEGER NOT NULL,"
+          "sha256 TEXT,"
           "created_at INTEGER NOT NULL,"
           "FOREIGN KEY (owner_id) REFERENCES users(user_id));";
     if (!q.exec(sql)) { LOG_CRITICAL() << "创建 files 表失败:" << q.lastError().text(); return false; }
+    // 旧文件没有上传时的校验值，不能用当前磁盘内容冒充原始摘要。
+    if (!db.record("files").contains("sha256") && !q.exec("ALTER TABLE files ADD COLUMN sha256 TEXT"))
+    {
+        LOG_CRITICAL() << "增加文件校验字段失败:" << q.lastError().text();
+        return false;
+    }
     return true;
 }
 

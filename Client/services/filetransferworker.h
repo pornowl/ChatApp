@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QCache>
 #include <QFile>
 #include <QHash>
 #include <QImage>
@@ -40,11 +41,14 @@ signals:
 private:
     struct Destination {
         QSharedPointer<PartialFile> file;
+        QString id;
+        QString existingPath;
         QString digest;
         QByteArray image;
         qint64 received = 0;
     };
 
+    QCache<QString, QString> m_verifiedDigests;
     QSet<QString> m_pruned;
     quint64 m_sourceToken = 0;
     std::unique_ptr<QFile> m_source;

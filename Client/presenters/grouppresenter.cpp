@@ -206,7 +206,7 @@ void GroupPresenter::finishInvites()
     emit status(m_inviteGroup, summary, !m_errors.isEmpty());
 }
 
-void GroupPresenter::forget(qint64 id, bool dissolved)
+void GroupPresenter::clearMembership(qint64 id)
 {
     // 退群和解散只清理通讯录，历史消息仍可打开。
     m_groups.remove(id);
@@ -220,6 +220,11 @@ void GroupPresenter::forget(qint64 id, bool dissolved)
         m_inviteTimer.stop();
         m_invites.clear();
     }
+}
+
+void GroupPresenter::forget(qint64 id, bool dissolved)
+{
+    clearMembership(id);
     emit departed(id, dissolved);
     emit changed();
 }
@@ -264,10 +269,14 @@ void GroupPresenter::handleMessage(const Protocol::MessageData &msg)
             const bool cached = m_groupRepo.upsertGroups(r->groups);
             if (!cached)
                 emit storageError(tr("群列表已获取，本地缓存更新失败"));
+            // 完整列表也涵盖被移出及离线期间解散的群。保留本地历史资料，
+            // 但不能继续使用旧的成员身份。退群和解散提示仍由各自回执触发。
+            QSet<qint64> previous(m_order.cbegin(), m_order.cend());
             m_order.clear();
             for (const auto &g : r->groups)
             {
                 const auto id = g.group_id;
+                previous.remove(id);
                 m_order.append(id);
                 m_groups[id] = g;
                 if (cached)
@@ -276,6 +285,8 @@ void GroupPresenter::handleMessage(const Protocol::MessageData &msg)
                 if (!m_synced || local <= 0 || local < g.profile_version)
                     requestProfile(id);
             }
+            for (const auto id : std::as_const(previous))
+                clearMembership(id);
             m_synced = true;
             emit listReady(r->groups);
             emit changed();

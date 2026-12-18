@@ -88,8 +88,24 @@ void FileTransferWorker::openDownload(quint64 token, const QString &path, const 
     if (!path.isEmpty())
     {
         const QFileInfo info(path);
+        destination.id = id;
         if (info.isFile())
-            return emit destinationReady(token, true, {});
+        {
+            const auto size = info.size();
+            if (size <= 0 || size > MaxBytes)
+                return emit destinationReady(token, false, tr("目标文件已存在，请移走后重新下载"));
+            if (const auto *expected = m_verifiedDigests.object(id))
+            {
+                QFile existing(path);
+                if (existing.open(QIODevice::ReadOnly) && PartialFile::digest(existing) == *expected)
+                    return emit destinationReady(token, true, {});
+                return emit destinationReady(token, false, tr("本地文件与附件不符，请移走后重新下载"));
+            }
+            // 重启后本地没有可信摘要。利用续传首片携带的整文件摘要核对已有文件。
+            destination.existingPath = path;
+            m_downloads.insert(token, destination);
+            return emit destinationReady(token, false, {}, int((size - 1) / ChunkBytes));
+        }
         if (info.isDir())
             return emit destinationReady(token, false, tr("下载路径为目录"));
         if (!m_pruned.contains(info.absolutePath()))
@@ -113,6 +129,18 @@ void FileTransferWorker::append(quint64 token, const QString &encoded, bool last
     auto it = m_downloads.find(token);
     if (it == m_downloads.end() || cancelled->load())
         return emit chunkProcessed(token, false, {}, {});
+
+    if (!it->existingPath.isEmpty())
+    {
+        QFile existing(it->existingPath);
+        const bool valid = PartialFile::validDigest(digest) && existing.open(QIODevice::ReadOnly)
+                           && PartialFile::digest(existing) == digest;
+        if (valid)
+            m_verifiedDigests.insert(it->id, new QString(digest));
+        m_downloads.erase(it);
+        return emit chunkProcessed(token, true, {}, valid ? QString()
+            : tr("本地文件与附件不符，请移走后重新下载"));
+    }
 
     const auto decoded = QByteArray::fromBase64Encoding(encoded.toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
     const auto &bytes = decoded.decoded;
@@ -142,7 +170,11 @@ void FileTransferWorker::append(quint64 token, const QString &encoded, bool last
     if (last || !error.isEmpty())
     {
         if (last && error.isEmpty())
+        {
+            if (it->file)
+                m_verifiedDigests.insert(it->id, new QString(it->digest));
             image = std::move(it->image);
+        }
         m_downloads.erase(it);
     }
     emit chunkProcessed(token, last, image, error);

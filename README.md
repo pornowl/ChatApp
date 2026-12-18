@@ -147,6 +147,12 @@ token 登录失败（过期/被轮换/服务端数据被清理）时，客户端
 - 同时允许一个上传和三个下载。上传缓冲达到 1 MiB 时延后读取下一片。接收端每轮最多处理一个下载分片，工作队列达到四片时仅暂停文件连接的读取，队列释放后继续。
 - 客户端和服务端校验分片顺序，服务端在提交前核对声明的文件大小。
 
+### 文件完整性
+
+- 服务端在 `files.sha256` 中保存磁盘文件上传时提供的 SHA-256，上传提交前校验内容。普通下载和续传都会在发送第一片前重新核对服务端文件，损坏时返回失败。
+- 服务端启动时自动为旧版数据库补列。历史文件和未提供原始摘要的内存上传仍可下载，下载到磁盘时可验证传输内容与当次服务端文件是否一致，无法追溯上传之后、下载之前的损坏。
+- 下载路径已有文件时，客户端在工作线程核对文件摘要。优先使用当前会话已验证的摘要，没有时向服务端请求带摘要的分片。内容不同会提示移走原文件，不覆盖或标记下载成功。
+
 ### 断点续传
 
 - 对磁盘文件，客户端在后台计算 SHA-256。服务端按账号、文件大小和摘要识别未完成的上传，返回下一片编号 `next_seq`。下载按文件 ID 和目标文件名识别，客户端在请求中携带 `start_seq`。接收端以实际写入的完整分片为准，不完整的尾片重新传输。
@@ -218,7 +224,9 @@ Group_list
 
 ## 场景测试
 
-详见[桌面聊天测试清单和性能基线](TESTING.md)。开启 `BUILD_TESTING` 后可单独构建 `ChatScenarioTest`、`MessageReliabilityTest` 和 `ChatClient`，用 `python tools/chat_sandbox.py` 启动三个独立客户端和一个本机测试服务。
+详见[桌面聊天测试清单和性能基线](TESTING.md)。开启 `BUILD_TESTING` 后可单独构建 `ChatScenarioTest`、`MessageReliabilityTest`、`FileReliabilityTest` 和 `ChatClient`，用 `python tools/chat_sandbox.py` 启动三个独立客户端和一个本机测试服务。
+
+好友与群聊一致性、桌面异常恢复、数据库恢复、并发和长时间运行分别对应 `SocialConsistencyTest`、`DesktopRecoveryTest`、`DatabaseRecoveryTest`、`ConcurrentChatTest` 和 `DesktopStabilityTest`。Windows 下构建最后一项后可运行 `./tools/desktop_soak.ps1 -Seconds 1800` 记录内存和句柄变化。
 
 ## 运行
 

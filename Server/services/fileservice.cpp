@@ -85,7 +85,7 @@ void FileService::handleFileUploadBeginMsg(QTcpSocket *sc, const Protocol::Messa
     {
         const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
 
-        if (!FileRepository::create(id, me, req->name, req->size, QDateTime::currentMSecsSinceEpoch()))
+        if (!FileRepository::create(id, me, req->name, req->size, QDateTime::currentMSecsSinceEpoch(), req->sha256))
         {
             res.ok = false;
             res.err = QStringLiteral("服务端保存失败");
@@ -218,17 +218,17 @@ void FileService::handleFileDownloadMsg(QTcpSocket *sc, const Protocol::MessageD
         return;
 
     // 读盘交给工作线程，拒绝请求时及时通知客户端释放下载名额。
-    if (QUuid(req->file_id).isNull() || !FileRepository::canDownload(req->file_id, me))
+    DownloadSession session;
+    if (QUuid(req->file_id).isNull() || !FileRepository::canDownload(req->file_id, me, &session.expectedDigest))
         return reportOperationError(m_gateway, sc, msg.request_id, tr("文件不可用或无权下载"));
 
     const QString path = filesDir() + QStringLiteral("/") + req->file_id;
     if (req->startSeq < 0 || req->startSeq > PartialFile::MaxBytes / PartialFile::ChunkBytes
         || (req->startSeq && !req->verify))
         return reportOperationError(m_gateway, sc, msg.request_id, tr("下载起点无效"));
-    DownloadSession session;
     session.seq = req->startSeq;
     session.offset = qint64(req->startSeq) * PartialFile::ChunkBytes;
-    session.verify = req->verify;
+    session.verify = req->verify || !session.expectedDigest.isEmpty();
     session.user_id = me;
     session.socket = sc;
     session.request_id = msg.request_id;
@@ -296,6 +296,13 @@ void FileService::onDownloadChunkReady(const QString &request_key, const QString
     {
         m_downloads.erase(it);
         return;
+    }
+
+    // 先在文件线程计算磁盘摘要，校验通过后才能下发首片（包括续传）。
+    if (!it->total && !it->expectedDigest.isEmpty() && digest != it->expectedDigest)
+    {
+        const auto job = m_downloads.take(request_key);
+        return reportOperationError(m_gateway, job.socket, job.request_id, tr("服务端文件校验失败，请重新上传"));
     }
 
     Protocol::FileDownloadChunk chunk;

@@ -143,7 +143,11 @@ if(BUILD_TESTING)
     add_ui_test(UiComponentsTest)
     add_ui_test(RoundedSurfaceTest)
     if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-        foreach(target IN ITEMS ChatScenarioTest MessageReliabilityTest)
+        set(scenario_tests ChatScenarioTest MessageReliabilityTest FileReliabilityTest
+                           SocialConsistencyTest DesktopStabilityTest ConcurrentChatTest
+                           DesktopRecoveryTest)
+        set(CHAT_SCENARIO_TESTS ${scenario_tests} PARENT_SCOPE)
+        foreach(target IN LISTS scenario_tests)
             add_ui_test(${target})
             target_sources(${target} PRIVATE tests/chatscenariofixture.h)
             set_tests_properties(${target} PROPERTIES TIMEOUT 90 LABELS "integration")

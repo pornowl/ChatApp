@@ -53,6 +53,7 @@ signals:
     void nicknameSaving(qint64 group);
 
 private:
+    void clearMembership(qint64 id);
     void forget(qint64 id, bool dissolved);
     void finishInvites();
     GroupRepository &m_groupRepo;

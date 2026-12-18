@@ -2,6 +2,7 @@
 #include "chatserver.h"
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QTextStream>
 #include <QTimer>
 
@@ -11,6 +12,11 @@ int main(int argc, char **argv)
     const QDir data(qEnvironmentVariable("MYCHAT_DATA_DIR"));
     if (!data.exists("scenario.running"))
         return 1;
+    // 空测试目录也使用独立数据库，避免触发 exe 旁旧库的自动迁移。
+    QFile db(data.filePath("chatserver.db"));
+    if (!db.exists() && !db.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+        return 4;
+    db.close();
     ChatServer server(nullptr, 0);
     if (!server.isReady())
         return 2;

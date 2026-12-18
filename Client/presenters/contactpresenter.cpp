@@ -90,6 +90,8 @@ void ContactPresenter::handleMessage(const Protocol::MessageData &msg)
         m_friend_order.clear();
         for (const auto &f : res->friends)
         {
+            // 互相申请时任一方通过，服务端会同时处理反向申请。
+            m_pending_requests.remove(f.id);
             m_friends.insert(f.id, f);
             m_friend_order.append(f.id);
             m_avatar_by_user.insert(f.id, f.avatar);
